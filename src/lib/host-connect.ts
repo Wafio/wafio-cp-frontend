@@ -272,8 +272,8 @@ export function normalizeDashboardUrl(url: string): string {
  */
 export function dashboardUrlError(url: string): string | null {
   const value = normalizeDashboardUrl(url);
-  const example = 'Enter a full address, e.g. https://wafio.example.com.';
-  if (!value) return 'Enter the address hosts use to reach this dashboard, e.g. https://wafio.example.com.';
+  const example = 'Enter a full address, e.g. https://cp.example.com.';
+  if (!value) return 'Enter the address hosts use to reach this dashboard, e.g. https://cp.example.com.';
   if (/\s/.test(value)) return 'The address cannot contain spaces.';
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) return example;
   let parsed: URL;

@@ -91,7 +91,7 @@ describe('registration', () => {
     expect(cmd).toContain('#   control plane address  cp.example.com:9090');
     expect(cmd).toContain('#   agent name             waf-edge-1');
     expect(cmd).toContain('/etc/wafio/certs/waf/');
-    expect(wafAgentInstall('a', '').split('\n').some((line) => line.includes('wafio.example.com:9090'))).toBe(true);
+    expect(wafAgentInstall('a', '').split('\n').some((line) => line.includes('cp.example.com:9090'))).toBe(true);
   });
 
   test('no flag an agent does not have is shown, and the agent is not started by hand', () => {
