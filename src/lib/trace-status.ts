@@ -34,6 +34,36 @@ export function protectedSummary(s: TraceStatus | null | undefined): string {
   return refused > 0 ? `${base} · ${formatNumber(refused)} forks not inserted` : base;
 }
 
+/** Whether the host blocks with BPF-LSM (Kill fails the operation, then kills). */
+export function lsmBlocking(s: TraceStatus | null | undefined): boolean {
+  return s?.lsm_state === 'active' || s?.lsm_state === 'unverified';
+}
+
+/** Kill blocking on this host; "Not reported" for agents without the field. */
+export function lsmSummary(s: TraceStatus | null | undefined): string {
+  if (!s || typeof s.lsm_state !== 'string') return 'Not reported';
+  switch (s.lsm_state) {
+    case 'active':
+    case 'unverified': {
+      const n = s.lsm_policies ?? 0;
+      const base = `On · ${formatNumber(n)} Kill ${n === 1 ? 'policy blocks' : 'policies block'} before the kill · ${formatNumber(s.lsm_denied ?? 0)} operations blocked`;
+      return s.lsm_state === 'unverified' ? `${base} (the kernel's LSM list could not be read)` : base;
+    }
+    case 'off':
+      return 'Off on this host: Kill only kills (turn on with wafio-host-agent lsm enable)';
+    case 'kernel_lacks_bpf':
+      return 'Not supported by the running kernel: Kill only kills (wafio-host-agent lsm enable, then reboot)';
+    case 'missing_object':
+      return 'Unavailable: wafio_lsm.o is missing next to the trace object, Kill only kills';
+    case 'failed':
+      return 'Unavailable: BPF-LSM did not load (see the agent log), Kill only kills';
+    case '':
+      return 'Tracing stopped';
+    default:
+      return s.lsm_state;
+  }
+}
+
 function count(n: number | null | undefined): number {
   return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : 0;
 }

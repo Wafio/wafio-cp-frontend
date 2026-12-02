@@ -1621,6 +1621,18 @@ export interface TraceStatus {
   protected_tgids?: number;
   /** Forked children of protected processes the kernel did not insert since load; omitted when 0. */
   protected_fork_refused?: number;
+  /**
+   * Kill blocking (BPF-LSM): active | unverified (kernel LSM list unreadable) | off (switched off on the host) |
+   * kernel_lacks_bpf | missing_object | failed | "" (tracing stopped). Absent on older agents.
+   */
+  lsm_state?: 'active' | 'unverified' | 'off' | 'kernel_lacks_bpf' | 'missing_object' | 'failed' | '' | (string & {});
+  /** Kill policies that block on this host, and their ids. */
+  lsm_policies?: number;
+  lsm_policy_ids?: number[];
+  /** Operations those policies blocked since the agent started. */
+  lsm_denied?: number;
+  /** Operations blocked because the process already had SIGKILL pending. */
+  lsm_denied_killed?: number;
   /** Kill-candidate priority ring is read; counters below are absent on older agents. */
   priority_ring?: boolean;
   priority_events_routed?: number;

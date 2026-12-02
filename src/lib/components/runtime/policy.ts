@@ -2,7 +2,8 @@
  * Runtime enforcement policies (trace policies) and trace configuration:
  * editor defaults, the match preview, confirmation tiers.
  */
-import type { CommMatchMode, EnforcementPolicy, TraceConfig, TraceEvent } from '#lib/api.js';
+import type { CommMatchMode, EnforcementPolicy, TraceConfig, TraceEvent, TraceStatus } from '#lib/api.js';
+import { lsmBlocking } from '#lib/trace-status.js';
 import { strictestTier, tierFor, tierForPolicySave, type ConfirmTier } from '../../confirm-tiers';
 import { matchTerms, policyHasNarrowingMatch } from '../../policyTemplates';
 import { severityRank } from '../../tone';
@@ -251,6 +252,24 @@ export function policyPlacement(policy: Pick<EnforcementPolicy, 'action' | 'auto
   if (policy.auto_downgraded) return { label: 'Userspace (downgraded)', help: 'Kernel enforcement was requested, but a process, file, UID or destination match cannot be evaluated in the kernel. The agent enforces it in userspace, one ring-buffer round trip later.' };
   if (policy.kernel_enforce) return { label: 'Kernel', help: 'Loaded into the kernel enforcement map; the action is applied before the event reaches userspace.' };
   return { label: 'Userspace', help: 'The agent evaluates the rule after reading the event; supports every match but adds a short delay.' };
+}
+
+/**
+ * How an enabled Kill policy acts on a host that blocks with BPF-LSM: it fails the operation first, or the kernel
+ * cannot match it exactly and it only kills. null for other policies and hosts.
+ */
+export function killBlocking(
+  policy: Pick<EnforcementPolicy, 'id' | 'action' | 'enabled'>,
+  status: TraceStatus | null | undefined,
+): { label: string; help: string } | null {
+  if (!policy.enabled || !isEnforcingAction(policy.action) || !lsmBlocking(status)) return null;
+  if (status?.lsm_policy_ids?.includes(policy.id)) {
+    return { label: 'Blocks, then kills', help: 'The kernel fails the matching operation before it takes effect (BPF-LSM), then the process is killed.' };
+  }
+  return {
+    label: 'Kills only',
+    help: 'The kernel cannot match this policy exactly (a relative path, a partial process name, a minimum severity above the event\'s lowest, or an event this kernel cannot block), so the operation runs and the process is killed after it.',
+  };
 }
 
 /** Human summary of a policy's match criteria. */
