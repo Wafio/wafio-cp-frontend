@@ -16,7 +16,7 @@
   import DataTable from '#lib/components/ui/DataTable.svelte';
   import type { DataTableColumn } from '#lib/components/ui/types.js';
   import CorrelationEditor from './CorrelationEditor.svelte';
-  import { CORRELATION_ENTITIES, formatSpan, formatStages } from './correlation';
+  import { CORRELATION_ACTIONS, CORRELATION_ENTITIES, correlationAction, formatSpan, formatStages } from './correlation';
   import { loadAllPages } from './pages';
 
   let { projectId, canManage = false }: { projectId: string; canManage?: boolean } = $props();
@@ -33,6 +33,8 @@
   let confirmDelete = $state<StoredCorrelationRule | null>(null);
   let deleting = $state(false);
   let editor = $state<{ rule: StoredCorrelationRule | null } | null>(null);
+  let confirmKill = $state<StoredCorrelationRule | null>(null);
+  let switching = $state<string | null>(null);
 
   async function load() {
     loading = true;
@@ -73,6 +75,22 @@
     await load();
   }
 
+  /** Sets what a completed chain does; built-in chains too. Kill is confirmed first. */
+  async function setAction(rule: StoredCorrelationRule, action: 'escalate' | 'kill') {
+    if (!canManage) return;
+    switching = rule.id;
+    const res = await updateCorrelationRule(projectId, rule.id, { action });
+    if (life.destroyed) return;
+    switching = null;
+    if (res.error) {
+      toast.error(res.error.error || 'The chain could not be updated.', 'Chain not changed');
+      return;
+    }
+    confirmKill = null;
+    toast.success(action === 'kill' ? `Chain "${rule.name}" now kills on completion` : `Chain "${rule.name}" now only escalates`, 'Correlation chain updated');
+    await load();
+  }
+
   async function doDelete() {
     const rule = confirmDelete;
     if (!rule || !canManage || rule.built_in) return;
@@ -94,6 +112,7 @@
     { key: 'entity', label: 'Correlate by', nowrap: true },
     { key: 'stages', label: 'Stages' },
     { key: 'span', label: 'Maximum span', nowrap: true, align: 'right' },
+    { key: 'action', label: 'On completion', nowrap: true },
     { key: 'status', label: 'Status', nowrap: true },
   ];
 </script>
@@ -103,7 +122,7 @@
     <div>
       <h2 id="corr-title" class="section-title">Correlation chains</h2>
       <p class="caption">
-        Multi-stage chains evaluated as events arrive from every host of the project; a completed chain raises its last event to critical.
+        Multi-stage chains evaluated as events arrive from every host of the project; a completed chain raises its last event to critical, and a chain set to kill is also stopped on the host by its agent.
         {formatNumber(rules.filter((r) => r.enabled).length)} of {formatNumber(rules.length)} enabled.
       </p>
     </div>
@@ -136,6 +155,9 @@
         <span class="stages" title={formatStages(rule.rule.stages)}>{rule.rule.stages?.length ?? 0} stages: {formatStages(rule.rule.stages)}</span>
       {:else if column.key === 'span'}
         {formatSpan(rule.rule.max_span)}
+      {:else if column.key === 'action'}
+        {@const action = correlationAction(rule)}
+        <Badge tone={action === 'kill' ? 'danger' : 'neutral'} title={CORRELATION_ACTIONS.find((a) => a.value === action)?.help}>{action === 'kill' ? 'Kill' : 'Escalate'}</Badge>
       {:else if column.key === 'status'}
         <label class="switch" title={canManage ? (rule.enabled ? 'Disable this chain' : 'Enable this chain') : ownerOnly}>
           <input type="checkbox" role="switch" checked={rule.enabled} disabled={!canManage || toggling === rule.id} aria-label={`${rule.name} enabled`} onclick={(e) => { e.preventDefault(); void toggle(rule); }} />
@@ -145,6 +167,11 @@
     {/snippet}
     {#snippet actions(rule)}
       {@const editable = canManage && !rule.built_in}
+      {#if correlationAction(rule) === 'kill'}
+        <Button variant="ghost" size="sm" disabled={!canManage || switching === rule.id} title={canManage ? undefined : ownerOnly} aria-label={`Only escalate ${rule.name}`} onclick={() => void setAction(rule, 'escalate')}>Only escalate</Button>
+      {:else}
+        <Button variant="ghost" size="sm" disabled={!canManage || switching === rule.id} title={canManage ? undefined : ownerOnly} aria-label={`Kill on completion of ${rule.name}`} onclick={() => (confirmKill = rule)}>Kill on completion…</Button>
+      {/if}
       <Button variant="ghost" size="sm" aria-label={`${editable ? 'Edit' : 'View'} ${rule.name}`} onclick={() => (editor = { rule })}>{editable ? 'Edit' : 'View'}</Button>
       {#if !rule.built_in}
         <Button variant="ghost" size="sm" disabled={!canManage} title={canManage ? undefined : ownerOnly} aria-label={`Delete ${rule.name}`} onclick={() => (confirmDelete = rule)}>Delete…</Button>
@@ -163,6 +190,18 @@
     editor = null;
     void load();
   }}
+/>
+
+<ConfirmModal
+  open={confirmKill !== null}
+  title="Kill on completion?"
+  message={confirmKill
+    ? `When "${confirmKill.name}" completes on a host, its agent kills the process that completed it. Where Kill blocking is on, the last step of that process is blocked once the step before it is seen. Protected processes are never killed. Try a new chain on escalate first.`
+    : ''}
+  confirmLabel="Kill on completion"
+  loading={switching !== null}
+  onconfirm={() => confirmKill && setAction(confirmKill, 'kill')}
+  onclose={() => (confirmKill = null)}
 />
 
 <ConfirmModal

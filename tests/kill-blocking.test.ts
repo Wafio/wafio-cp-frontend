@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { TraceStatus } from '../src/lib/api';
-import { lsmSummary } from '../src/lib/trace-status';
+import { correlationSummary, lsmSummary } from '../src/lib/trace-status';
 import { killBlocking } from '../src/lib/components/runtime/policy';
 
 const base: TraceStatus = {
@@ -47,5 +47,13 @@ describe('killBlocking', () => {
     expect(killBlocking({ ...kill, enabled: false }, blocking)).toBeNull();
     expect(killBlocking(kill, { ...blocking, lsm_state: 'off' })).toBeNull();
     expect(killBlocking(kill, base)).toBeNull();
+  });
+});
+
+describe('correlationSummary', () => {
+  test('older agents, none, and kill chains', () => {
+    expect(correlationSummary(base)).toBe('Not reported');
+    expect(correlationSummary({ ...base, correlation_rules: 0 })).toBe('No chain set to kill');
+    expect(correlationSummary({ ...base, correlation_rules: 2, correlation_kills: 1, lsm_denied_armed: 3 })).toBe('2 chains kill · 1 process killed · 3 last steps blocked');
   });
 });

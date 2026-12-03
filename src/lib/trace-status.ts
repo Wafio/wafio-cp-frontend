@@ -64,6 +64,16 @@ export function lsmSummary(s: TraceStatus | null | undefined): string {
   }
 }
 
+/** Kill chains on this host; "Not reported" for agents without the field. */
+export function correlationSummary(s: TraceStatus | null | undefined): string {
+  if (!s || typeof s.correlation_rules !== 'number') return 'Not reported';
+  if (s.correlation_rules === 0) return 'No chain set to kill';
+  const n = s.correlation_rules;
+  const killed = s.correlation_kills ?? 0;
+  const blocked = s.lsm_denied_armed ?? 0;
+  return `${formatNumber(n)} ${n === 1 ? 'chain kills' : 'chains kill'} · ${formatNumber(killed)} ${killed === 1 ? 'process' : 'processes'} killed · ${formatNumber(blocked)} last ${blocked === 1 ? 'step' : 'steps'} blocked`;
+}
+
 function count(n: number | null | undefined): number {
   return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : 0;
 }

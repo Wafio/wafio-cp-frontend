@@ -2,12 +2,14 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import type { StoredCorrelationRule } from '../src/lib/api';
 import {
+  CORRELATION_ACTIONS,
   CORRELATION_FIELDS,
   CORRELATION_OPS,
   DEST_SCOPES,
   LIST_OPS,
   chainDraftFromRule,
   chainDraftToBody,
+  correlationAction,
   conditionDefaultsFor,
   conditionValueKind,
   correlationOpsFor,
@@ -20,6 +22,7 @@ const backend = JSON.parse(readFileSync(new URL('./fixtures/backend/correlation.
   fields: string[];
   ops: string[];
   dest_scopes: string[];
+  actions: string[];
 };
 
 // The shape of the built-in cred-dump-exfil-chain as the API returns it.
@@ -141,5 +144,19 @@ describe('validation of the new fields', () => {
 
   test('addr not_in sends a list', () => {
     expect(body([{ field: 'addr', op: 'not_in', value: '10.0.0.1, 10.0.0.2' }]).body?.stages[0].conditions[0]).toEqual({ field: 'addr', op: 'not_in', value: ['10.0.0.1', '10.0.0.2'] });
+  });
+});
+
+describe('correlation actions', () => {
+  test('the editor offers the actions the control plane accepts', () => {
+    expect(CORRELATION_ACTIONS.map((a) => a.value)).toEqual(backend.actions as typeof CORRELATION_ACTIONS[number]['value'][]);
+  });
+  test('a stored chain without an action escalates, and the action round-trips through the editor', () => {
+    expect(correlationAction(credDump)).toBe('escalate');
+    const kill = { ...credDump, built_in: false, rule: { ...credDump.rule, action: 'kill' as const } };
+    expect(correlationAction(kill)).toBe('kill');
+    const draft = chainDraftFromRule(kill);
+    expect(draft.action).toBe('kill');
+    expect(chainDraftToBody(draft).body?.action).toBe('kill');
   });
 });

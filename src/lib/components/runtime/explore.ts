@@ -176,6 +176,8 @@ export function enforcementModeLabel(mode: EnforcementLogEntry['mode'] | string 
       return 'Deferred request';
     case 'userspace':
       return 'Userspace';
+    case 'correlation':
+      return 'Correlation chain';
     default:
       return 'Unknown';
   }

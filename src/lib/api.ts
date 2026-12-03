@@ -1633,6 +1633,12 @@ export interface TraceStatus {
   lsm_denied?: number;
   /** Operations blocked because the process already had SIGKILL pending. */
   lsm_denied_killed?: number;
+  /** Last steps of correlation chains the kernel blocked. */
+  lsm_denied_armed?: number;
+  /** Kill chains the agent runs, processes they killed and last steps they armed. Absent on older agents. */
+  correlation_rules?: number;
+  correlation_kills?: number;
+  correlation_arms?: number;
   /** Kill-candidate priority ring is read; counters below are absent on older agents. */
   priority_ring?: boolean;
   priority_events_routed?: number;
@@ -1776,7 +1782,7 @@ export interface EnforcementLogEntry {
   action: string;
   success: boolean;
   failure_reason?: string;
-  mode?: 'kernel' | 'userspace' | 'deferred_outcome';
+  mode?: 'kernel' | 'userspace' | 'deferred_outcome' | 'correlation';
   event: TraceEvent;
 }
 
@@ -3227,10 +3233,14 @@ export interface StoredCorrelationRule {
     entity: 'process' | 'cgroup';
     max_span: number;
     stages: CorrelationStage[];
+    /** escalate (absent on older control planes) or kill: host agents stop the chain. */
+    action?: CorrelationAction;
   };
   created_at: string;
   updated_at: string;
 }
+
+export type CorrelationAction = 'escalate' | 'kill';
 
 export interface CorrelationRuleBody {
   name: string;
@@ -3239,6 +3249,7 @@ export interface CorrelationRuleBody {
   entity?: string;
   max_span_ms?: number;
   stages: CorrelationStage[];
+  action?: CorrelationAction;
 }
 
 export function listCorrelationRules(projectId: string, page?: PageParams) {

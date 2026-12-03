@@ -7,7 +7,7 @@
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { killCandidatesLost, lsmSummary, priorityRingSummary, protectedSummary, traceLossBreakdown, traceLossNotice } from '#lib/trace-status.js';
+  import { correlationSummary, killCandidatesLost, lsmSummary, priorityRingSummary, protectedSummary, traceLossBreakdown, traceLossNotice } from '#lib/trace-status.js';
   import { telemetryRows, telemetrySummary } from '#lib/telemetry-status.js';
   import { getTraceConfig, listPolicies, updateTraceConfig, type TraceConfig, type TraceEventTypeInfo, type TraceStats, type TraceStatus } from '#lib/api.js';
   import { createDirtyTracker } from '#lib/dirty.svelte.js';
@@ -181,6 +181,7 @@
         <div><dt>Userspace process kill</dt><dd>{status.userspace_kill_supported === false ? 'Unavailable (no stable process identity)' : status.userspace_kill_supported ? 'Supported' : 'Unknown'}</dd></div>
         <div><dt>Protected processes</dt><dd>{protectedSummary(status)}</dd></div>
         <div><dt>Kill blocking</dt><dd>{lsmSummary(status)}</dd></div>
+        <div><dt>Correlation kills</dt><dd>{correlationSummary(status)}</dd></div>
         <div><dt>Agent ID</dt><dd><code>{scope.agentId ?? 'n/a'}</code></dd></div>
       </dl>
       {#if !status.running}
