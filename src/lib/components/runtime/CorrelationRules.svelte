@@ -221,7 +221,7 @@
   .caption { margin: var(--sp-1) 0 0; font-size: var(--fs-xs); color: var(--text-muted); max-width: 80ch; }
   .name { font-weight: var(--fw-semibold); color: var(--text-primary); margin-right: var(--sp-1); }
   .desc { display: block; font-size: var(--fs-xs); color: var(--text-muted); max-width: 36rem; }
-  .stages { display: inline-block; max-width: 40rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; font-size: var(--fs-xs); color: var(--text-secondary); }
+  .stages { display: inline-block; max-width: 28rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; font-size: var(--fs-xs); color: var(--text-secondary); }
   .switch { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); cursor: pointer; }
   .section :global(tr.is-disabled > td), .section :global(tr.is-disabled > th) { color: var(--text-muted); }
 </style>

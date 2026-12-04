@@ -361,6 +361,9 @@
   .modal-x:disabled { opacity: 0.45; cursor: not-allowed; }
 
   .modal-body {
+    /* Contains absolutely positioned descendants (.sr-only labels), which otherwise widen the dialog's own scroll area:
+       a nested confirm then scrolls the whole dialog and hides its header. */
+    position: relative;
     padding: var(--sp-4);
     flex: 1 1 auto;
     min-height: 0;

@@ -201,7 +201,7 @@
         <Select id="{uid}-entity" aria-describedby="{uid}-entity-hint" options={CORRELATION_ENTITIES} bind:value={draft.entity} />
         <span class="hint" id="{uid}-entity-hint">{CORRELATION_ENTITIES.find((e) => e.value === draft.entity)?.help}</span>
       </div>
-      <div class="field">
+      <div class="field action">
         <label class="label" for="{uid}-action">When the chain completes</label>
         <Select id="{uid}-action" aria-describedby="{uid}-action-hint" options={CORRELATION_ACTIONS} bind:value={draft.action} />
         <span class="hint" id="{uid}-action-hint">{CORRELATION_ACTIONS.find((a) => a.value === draft.action)?.help}</span>
@@ -318,6 +318,8 @@
   .context { margin: 0; font-size: var(--fs-sm); color: var(--text-secondary); }
   .row { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
   .grow { flex: 1 1 14rem; }
+  /* Width from the basis, not the hint: the Kill hint is long and would push Maximum span to a new line. */
+  .action { flex: 1 1 18rem; }
   .field { display: grid; gap: var(--sp-1); min-width: 0; align-content: start; }
   .label { font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--text-secondary); }
   .req { color: var(--danger); }
