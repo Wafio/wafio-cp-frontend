@@ -1,0 +1,71 @@
+import { describe, expect, test } from 'bun:test';
+import type { TraceStatus } from '../src/lib/api';
+import { correlationSummary, enforcementSummary, lsmSummary } from '../src/lib/trace-status';
+import { killBlocking } from '../src/lib/components/runtime/policy';
+
+const base: TraceStatus = {
+  running: true,
+  probes: 40,
+  probe_names: [],
+  events_total: 0,
+  events_dropped: 0,
+  uptime_ms: 1,
+  ringbuf_size_mb: 16,
+  enforcement: true,
+  policies_total: 2,
+};
+
+const blocking: TraceStatus = { ...base, lsm_state: 'active', lsm_policies: 1, lsm_policy_ids: [7], lsm_denied: 3 };
+
+describe('lsmSummary', () => {
+  test('an older agent does not report it', () => {
+    expect(lsmSummary(base)).toBe('Not reported');
+    expect(lsmSummary(null)).toBe('Not reported');
+  });
+  test('active names the blocking policies and the blocked operations', () => {
+    expect(lsmSummary(blocking)).toBe('On · 1 Kill policy blocks before the kill · 3 operations blocked');
+    expect(lsmSummary({ ...blocking, lsm_state: 'unverified', lsm_policies: 2 })).toContain('2 Kill policies block');
+  });
+  test('without a blocking Kill policy it says who uses it, not "0 operations blocked"', () => {
+    expect(lsmSummary({ ...blocking, lsm_policies: 0, correlation_rules: 2 })).toBe('On · only kill chains use it');
+    expect(lsmSummary({ ...blocking, lsm_policies: 0 })).toBe('On · no Kill policy or kill chain uses it');
+  });
+  test('every other state says Kill only kills', () => {
+    for (const state of ['off', 'kernel_lacks_bpf', 'missing_object', 'failed']) {
+      expect(lsmSummary({ ...base, lsm_state: state })).toContain('Kill only kills');
+    }
+    expect(lsmSummary({ ...base, lsm_state: 'off' })).toContain('lsm enable');
+  });
+});
+
+describe('killBlocking', () => {
+  const kill = { id: 7, action: 'kill', enabled: true };
+  test('a Kill policy the host compiled blocks, then kills', () => {
+    expect(killBlocking(kill, blocking)?.label).toBe('Blocks, then kills');
+  });
+  test('a Kill policy the kernel cannot match only kills', () => {
+    expect(killBlocking({ ...kill, id: 8 }, blocking)?.label).toBe('Kills only');
+  });
+  test('no label for other actions, disabled policies, or hosts without blocking', () => {
+    expect(killBlocking({ ...kill, action: 'alert' }, blocking)).toBeNull();
+    expect(killBlocking({ ...kill, enabled: false }, blocking)).toBeNull();
+    expect(killBlocking(kill, { ...blocking, lsm_state: 'off' })).toBeNull();
+    expect(killBlocking(kill, base)).toBeNull();
+  });
+});
+
+describe('enforcementSummary', () => {
+  test('counts the kill chains next to the policies', () => {
+    expect(enforcementSummary({ ...base, enforcement: true, policies_total: 0, correlation_rules: 2 })).toBe('Enforcing · 0 policies · 2 kill chains');
+    expect(enforcementSummary({ ...base, enforcement: true, policies_total: 1 }, true)).toBe('Enforcing · 1 policy loaded');
+    expect(enforcementSummary({ ...base, enforcement: false, correlation_rules: 1 })).toBe('Detection only');
+  });
+});
+
+describe('correlationSummary', () => {
+  test('older agents, none, and kill chains', () => {
+    expect(correlationSummary(base)).toBe('Not reported');
+    expect(correlationSummary({ ...base, correlation_rules: 0 })).toBe('No chain set to kill');
+    expect(correlationSummary({ ...base, correlation_rules: 2, correlation_kills: 1, lsm_denied_armed: 3 })).toBe('2 chains kill · 1 process killed · 3 last steps blocked');
+  });
+});

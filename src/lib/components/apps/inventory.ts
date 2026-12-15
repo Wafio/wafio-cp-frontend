@@ -112,7 +112,7 @@ function commentText(value: string): string {
  * not part of the template.
  */
 export function wafAgentInstall(agentName: string, controlPlaneHost: string): string {
-  const host = commentText(controlPlaneHost) || 'wafio.example.com';
+  const host = commentText(controlPlaneHost) || 'cp.example.com';
   return [
     '# On the agent host, in the unpacked WAF agent release:',
     'sudo bash install.sh',

@@ -7,7 +7,7 @@
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { deletePolicy, listPolicies, updatePolicy, type EnforcementPolicy } from '#lib/api.js';
+  import { deletePolicy, getTraceStatus, listPolicies, updatePolicy, type EnforcementPolicy, type TraceStatus } from '#lib/api.js';
   import { formatNumber } from '#lib/format.js';
   import { createLifecycle, type HostScope } from '#lib/host-scope.svelte.js';
   import { enforcementTone, severityTone } from '#lib/tone.js';
@@ -19,7 +19,7 @@
   import DateTime from '#lib/components/ui/DateTime.svelte';
   import type { DataTableColumn } from '#lib/components/ui/types.js';
   import CopyRuntimeFlow from '#lib/components/hosts/CopyRuntimeFlow.svelte';
-  import { hasEnforcingPolicies, isPolicyAction, needsKillAcknowledgement, policyMatchSummary, policyPlacement, policySaveTier, draftFromPolicy } from './policy';
+  import { hasEnforcingPolicies, isPolicyAction, killBlocking, needsKillAcknowledgement, policyMatchSummary, policyPlacement, policySaveTier, draftFromPolicy } from './policy';
 
   let {
     projectId,
@@ -45,6 +45,8 @@
   const noPermission = 'Requires the member or owner role';
 
   let policies = $state.raw<EnforcementPolicy[]>([]);
+  /** The host's trace status: which Kill policies block (BPF-LSM). */
+  let traceStatus = $state.raw<TraceStatus | null>(null);
   let loading = $state(false);
   let loaded = $state(false);
   let updatedAt = $state<Date | null>(null);
@@ -74,12 +76,22 @@
     }
   }
 
+  async function loadStatus() {
+    const res = await getTraceStatus(projectId, scope.agentId, scope.hostId);
+    if (stale()) return;
+    if (res.data) traceStatus = res.data;
+  }
+
   $effect(() => {
     void version;
-    untrack(() => void load());
+    untrack(() => {
+      void load();
+      void loadStatus();
+    });
   });
 
   life.poll(() => (toggling !== null || confirmEnable ? undefined : load()), 15_000, { immediate: false });
+  life.poll(loadStatus, 60_000, { immediate: false });
 
   async function setEnabled(policy: EnforcementPolicy, enabled: boolean) {
     if (!canConfigure) return;
@@ -182,7 +194,9 @@
         <span class="match">{policyMatchSummary(policy).join(' · ')}</span>
       {:else if column.key === 'placement'}
         {@const placement = policyPlacement(policy)}
+        {@const blocking = killBlocking(policy, traceStatus)}
         <span title={placement.help}>{placement.label}</span>
+        {#if blocking}<br /><span class="muted" title={blocking.help}>{blocking.label}</span>{/if}
       {:else if column.key === 'hit_count'}
         <span class="num">{formatNumber(policy.hit_count)}</span>
       {:else if column.key === 'status'}

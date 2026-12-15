@@ -34,6 +34,61 @@ export function protectedSummary(s: TraceStatus | null | undefined): string {
   return refused > 0 ? `${base} · ${formatNumber(refused)} forks not inserted` : base;
 }
 
+/** Whether the host blocks with BPF-LSM (Kill fails the operation, then kills). */
+export function lsmBlocking(s: TraceStatus | null | undefined): boolean {
+  return s?.lsm_state === 'active' || s?.lsm_state === 'unverified';
+}
+
+/** Kill blocking on this host; "Not reported" for agents without the field. */
+export function lsmSummary(s: TraceStatus | null | undefined): string {
+  if (!s || typeof s.lsm_state !== 'string') return 'Not reported';
+  switch (s.lsm_state) {
+    case 'active':
+    case 'unverified': {
+      const n = s.lsm_policies ?? 0;
+      // Kill chains block their own last steps; Correlation kills counts those.
+      const base =
+        n > 0
+          ? `On · ${formatNumber(n)} Kill ${n === 1 ? 'policy blocks' : 'policies block'} before the kill · ${formatNumber(s.lsm_denied ?? 0)} operations blocked`
+          : count(s.correlation_rules) > 0
+            ? 'On · only kill chains use it'
+            : 'On · no Kill policy or kill chain uses it';
+      return s.lsm_state === 'unverified' ? `${base} (the kernel's LSM list could not be read)` : base;
+    }
+    case 'off':
+      return 'Off on this host: Kill only kills (turn on with wafio-host-agent lsm enable)';
+    case 'kernel_lacks_bpf':
+      return 'Not supported by the running kernel: Kill only kills (wafio-host-agent lsm enable, then reboot)';
+    case 'missing_object':
+      return 'Unavailable: wafio_lsm.o is missing next to the trace object, Kill only kills';
+    case 'failed':
+      return 'Unavailable: BPF-LSM did not load (see the agent log), Kill only kills';
+    case '':
+      return 'Tracing stopped';
+    default:
+      return s.lsm_state;
+  }
+}
+
+/** The policy engine: Kill and Alert policies, and the kill chains it runs; `loaded` says "policies loaded". */
+export function enforcementSummary(s: TraceStatus, loaded = false): string {
+  if (!s.enforcement) return 'Detection only';
+  const n = count(s.policies_total);
+  const chains = count(s.correlation_rules);
+  const policies = `Enforcing · ${formatNumber(n)} ${n === 1 ? 'policy' : 'policies'}${loaded ? ' loaded' : ''}`;
+  return chains > 0 ? `${policies} · ${formatNumber(chains)} kill ${chains === 1 ? 'chain' : 'chains'}` : policies;
+}
+
+/** Kill chains on this host; "Not reported" for agents without the field. */
+export function correlationSummary(s: TraceStatus | null | undefined): string {
+  if (!s || typeof s.correlation_rules !== 'number') return 'Not reported';
+  if (s.correlation_rules === 0) return 'No chain set to kill';
+  const n = s.correlation_rules;
+  const killed = s.correlation_kills ?? 0;
+  const blocked = s.lsm_denied_armed ?? 0;
+  return `${formatNumber(n)} ${n === 1 ? 'chain kills' : 'chains kill'} · ${formatNumber(killed)} ${killed === 1 ? 'process' : 'processes'} killed · ${formatNumber(blocked)} last ${blocked === 1 ? 'step' : 'steps'} blocked`;
+}
+
 function count(n: number | null | undefined): number {
   return typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : 0;
 }

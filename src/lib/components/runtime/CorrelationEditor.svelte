@@ -7,15 +7,17 @@
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { createCorrelationRule, updateCorrelationRule, type StoredCorrelationRule } from '#lib/api.js';
+  import { createCorrelationRule, updateCorrelationRule, type CorrelationRuleBody, type StoredCorrelationRule } from '#lib/api.js';
   import { createDirtyTracker } from '#lib/dirty.svelte.js';
   import { toast } from '#lib/stores/toast.js';
   import Alert from '#lib/components/ui/Alert.svelte';
   import Button from '#lib/components/ui/Button.svelte';
+  import ConfirmModal from '#lib/components/ui/ConfirmModal.svelte';
   import Drawer from '#lib/components/ui/Drawer.svelte';
   import Select from '#lib/components/ui/Select.svelte';
   import { SEVERITY_LEVELS } from './detection';
   import {
+    CORRELATION_ACTIONS,
     CORRELATION_ENTITIES,
     DEST_SCOPES,
     MAX_SPAN_MINUTES,
@@ -25,6 +27,7 @@
     chainDraftToBody,
     conditionDefaultsFor,
     conditionValueKind,
+    correlationAction,
     correlationFieldsFor,
     correlationOpsFor,
     emptyChainDraft,
@@ -68,6 +71,8 @@
   let fieldErrors = $state<Record<string, string>>({});
   let serverError = $state<string | null>(null);
   let saving = $state(false);
+  /** A body that turns the chain to kill, waiting for the same confirmation as the list asks. */
+  let confirmKill = $state<CorrelationRuleBody | null>(null);
 
   const dirty = createDirtyTracker(() => draft);
   dirty.guardNavigation();
@@ -136,14 +141,24 @@
     errors = result.errors;
     fieldErrors = result.fieldErrors;
     if (!result.body) return;
+    // Turning a chain to kill is confirmed first, here as in the list.
+    if (result.body.action === 'kill' && (!rule || correlationAction(rule) !== 'kill')) {
+      confirmKill = result.body;
+      return;
+    }
+    await submit(result.body);
+  }
+
+  async function submit(body: CorrelationRuleBody) {
     saving = true;
-    const res = rule ? await updateCorrelationRule(projectId, rule.id, result.body) : await createCorrelationRule(projectId, result.body);
+    const res = rule ? await updateCorrelationRule(projectId, rule.id, body) : await createCorrelationRule(projectId, body);
     saving = false;
+    confirmKill = null;
     if (res.error || !res.data) {
       serverError = res.error?.error ?? 'The chain could not be saved.';
       return;
     }
-    toast.success(rule ? `Chain "${rule.name}" updated` : `Chain "${result.body.name}" created`, 'Correlation chain saved');
+    toast.success(rule ? `Chain "${rule.name}" updated` : `Chain "${body.name}" created`, 'Correlation chain saved');
     dirty.reset();
     onsaved();
   }
@@ -161,7 +176,7 @@
     }}
   >
     <p class="context">
-      A chain raises the event that completes it to critical when its stages happen in order, on the same process tree or container, within the maximum span.
+      A chain raises the event that completes it to critical when its stages happen in order, in the same process or the same cgroup (container) of one host, within the maximum span.
       Applies to every host of the project.
     </p>
     {#if rule?.built_in}
@@ -185,6 +200,11 @@
         <label class="label" for="{uid}-entity">Correlate by</label>
         <Select id="{uid}-entity" aria-describedby="{uid}-entity-hint" options={CORRELATION_ENTITIES} bind:value={draft.entity} />
         <span class="hint" id="{uid}-entity-hint">{CORRELATION_ENTITIES.find((e) => e.value === draft.entity)?.help}</span>
+      </div>
+      <div class="field action">
+        <label class="label" for="{uid}-action">When the chain completes</label>
+        <Select id="{uid}-action" aria-describedby="{uid}-action-hint" options={CORRELATION_ACTIONS} bind:value={draft.action} />
+        <span class="hint" id="{uid}-action-hint">{CORRELATION_ACTIONS.find((a) => a.value === draft.action)?.help}</span>
       </div>
       <div class="field">
         <span class="label" id="{uid}-span">Maximum span</span>
@@ -280,12 +300,26 @@
   {/snippet}
 </Drawer>
 
+<ConfirmModal
+  open={confirmKill !== null}
+  title="Kill on completion?"
+  message={confirmKill
+    ? `When "${confirmKill.name}" completes on a host, its agent kills the process that completed it. Where Kill blocking is on, the last step of that process is blocked once the step before it is seen. Protected processes are never killed. Try a new chain on escalate first.`
+    : ''}
+  confirmLabel="Save and kill on completion"
+  loading={saving}
+  onconfirm={() => confirmKill && submit(confirmKill)}
+  onclose={() => (confirmKill = null)}
+/>
+
 <style>
   .form { display: grid; gap: var(--sp-4); min-width: 0; }
   .bare { display: grid; gap: var(--sp-4); min-width: 0; margin: 0; padding: 0; border: 0; }
   .context { margin: 0; font-size: var(--fs-sm); color: var(--text-secondary); }
   .row { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
   .grow { flex: 1 1 14rem; }
+  /* Width from the basis, not the hint: the Kill hint is long and would push Maximum span to a new line. */
+  .action { flex: 1 1 18rem; }
   .field { display: grid; gap: var(--sp-1); min-width: 0; align-content: start; }
   .label { font-size: var(--fs-sm); font-weight: var(--fw-medium); color: var(--text-secondary); }
   .req { color: var(--danger); }

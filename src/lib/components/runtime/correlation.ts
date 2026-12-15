@@ -6,7 +6,7 @@
  * Wire format: stage `within` and the stored rule's `max_span` are Go
  * time.Duration values (nanoseconds); the request carries `max_span_ms`.
  */
-import type { CorrelationCondition, CorrelationRuleBody, CorrelationStage, StoredCorrelationRule } from '#lib/api.js';
+import type { CorrelationAction, CorrelationCondition, CorrelationRuleBody, CorrelationStage, StoredCorrelationRule } from '#lib/api.js';
 import { SEVERITY_LEVELS } from './detection';
 
 export type DurationUnit = 's' | 'min';
@@ -19,9 +19,24 @@ const NS_PER_SECOND = 1_000_000_000;
 const UNIT_SECONDS: Record<DurationUnit, number> = { s: 1, min: 60 };
 
 export const CORRELATION_ENTITIES = [
-  { value: 'process', label: 'Process tree', help: 'Stages must come from the same process or its descendants.' },
+  { value: 'process', label: 'Process', help: 'Stages must come from the same process (the same PID and start time).' },
   { value: 'cgroup', label: 'Container / cgroup', help: 'Stages may come from any process in the same cgroup (container).' },
 ] as const;
+
+/** What a completed chain does (tracefilter.CorrelationAction*). */
+export const CORRELATION_ACTIONS = [
+  { value: 'escalate', label: 'Escalate to critical', help: 'The event that completes the chain is raised to critical.' },
+  {
+    value: 'kill',
+    label: 'Kill the process',
+    help: 'Also on the host: its agent kills the process that completes the chain and, where Kill blocking is on, blocks the last step of the process (or the cgroup) once the step before it is seen. Protected processes are never killed.',
+  },
+] as const;
+
+/** The action of a stored chain; older control planes send none. */
+export function correlationAction(rule: StoredCorrelationRule): CorrelationAction {
+  return rule.rule.action === 'kill' ? 'kill' : 'escalate';
+}
 
 export const CORRELATION_FIELDS = [
   { value: 'event_name', label: 'Event (syscall) name' },
@@ -124,6 +139,7 @@ export interface ChainDraft {
   name: string;
   description: string;
   entity: 'process' | 'cgroup';
+  action: CorrelationAction;
   span: number | null;
   spanUnit: DurationUnit;
   stages: ChainStageDraft[];
@@ -161,7 +177,7 @@ export function emptyStage(first = false): ChainStageDraft {
 }
 
 export function emptyChainDraft(): ChainDraft {
-  return { name: '', description: '', entity: 'process', span: 5, spanUnit: 'min', stages: [emptyStage(true), emptyStage()] };
+  return { name: '', description: '', entity: 'process', action: 'escalate', span: 5, spanUnit: 'min', stages: [emptyStage(true), emptyStage()] };
 }
 
 /** A worked example: file dropped in /tmp, made executable, run by a web server child. */
@@ -170,6 +186,7 @@ export function exampleChainDraft(): ChainDraft {
     name: 'Web shell drop chain',
     description: 'A file written under /tmp or /dev/shm is made executable and then run by a web server child.',
     entity: 'process',
+    action: 'escalate',
     span: 5,
     spanUnit: 'min',
     stages: [
@@ -200,6 +217,7 @@ export function chainDraftFromRule(rule: StoredCorrelationRule): ChainDraft {
     name: rule.name,
     description: rule.description ?? '',
     entity: rule.rule.entity === 'cgroup' ? 'cgroup' : 'process',
+    action: correlationAction(rule),
     span: span.value,
     spanUnit: span.unit,
     stages: (rule.rule.stages ?? []).map((stage, index) => {
@@ -312,6 +330,7 @@ export function chainDraftToBody(draft: ChainDraft): ChainValidation {
       entity: draft.entity,
       max_span_ms: Math.round(spanSeconds * 1000),
       stages,
+      action: draft.action,
     },
   };
 }

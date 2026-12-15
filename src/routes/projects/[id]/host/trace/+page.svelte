@@ -32,7 +32,7 @@
     type TraceStatus,
   } from '#lib/api.js';
   import { formatDateTime, formatNumber } from '#lib/format.js';
-  import { traceLossNotice } from '#lib/trace-status.js';
+  import { enforcementSummary, traceLossNotice } from '#lib/trace-status.js';
   import { createHostScope, createLifecycle } from '#lib/host-scope.svelte.js';
   import { getProjectContext } from '#lib/project-context.svelte.js';
   import { usePageTitle } from '#lib/page-meta.svelte.js';
@@ -356,7 +356,7 @@
     if (!agentOnline) return 'Live paused: agent offline';
     switch (sseState) {
       case 'open':
-        return 'Live';
+        return 'Streaming'; // next to the Live switch, so not "Live" again
       case 'connecting':
         return 'Connecting…';
       case 'reconnecting':
@@ -406,7 +406,7 @@
             <span class="fact">No runtime report yet</span>
           {:else if status}
             <span class="fact">{status.running ? 'Tracing' : 'Tracing stopped'}</span>
-            <span class="fact">{status.enforcement ? `Enforcing · ${formatNumber(status.policies_total)} policies` : 'Detection only'}</span>
+            <span class="fact">{enforcementSummary(status)}</span>
           {/if}
         {/if}
       </div>

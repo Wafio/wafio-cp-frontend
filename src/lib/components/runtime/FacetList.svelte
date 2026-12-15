@@ -64,7 +64,8 @@
     color: var(--text-muted);
   }
   .facet-empty { margin: 0; font-size: var(--fs-xs); color: var(--text-muted); }
-  .facet-values { list-style: none; margin: 0; padding: 0; display: grid; gap: calc(var(--sp-1) / 2); }
+  /* minmax(0, 1fr): an auto track would grow to the longest value and push it into the next facet column. */
+  .facet-values { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: calc(var(--sp-1) / 2); }
   .facet-value {
     width: 100%;
     display: flex;

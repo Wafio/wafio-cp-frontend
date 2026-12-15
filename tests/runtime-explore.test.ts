@@ -5,6 +5,9 @@ import {
   dedupeByKey,
   enforcementEntryKey,
   enforcementModeLabel,
+  enforcementFailed,
+  enforcementOutcome,
+  enforcementResultLabel,
   enforcementFacetValues,
   filterEnforcement,
   filterTraceEvents,
@@ -166,10 +169,38 @@ describe('filters, search and facets', () => {
 
   test('enforcement facets and search', () => {
     const entry: EnforcementLogEntry = { timestamp: 't', recorded_at: 't', policy_id: 7, policy_name: 'Kill miners', action: 'kill', success: false, failure_reason: 'process gone', mode: 'deferred_outcome', event: event({ comm: 'xmrig' }) };
-    expect(enforcementFacetValues(entry, 'mode')).toEqual(['Deferred request']);
+    expect(enforcementFacetValues(entry, 'mode')).toEqual(['Outcome of an earlier request']);
     expect(enforcementFacetValues(entry, 'result')).toEqual(['Failed']);
+    expect(enforcementModeLabel('deferred')).toBe('Deferred request');
+    const requested: EnforcementLogEntry = { ...entry, mode: 'correlation', failure_reason: undefined, event: event({ comm: 'sh', signal_outcome: 'requested' }) };
+    expect(enforcementResultLabel(requested)).toBe('Requested');
+    expect(enforcementFailed(requested)).toBe(false);
+    expect(enforcementFailed(entry)).toBe(true);
+    expect(enforcementResultLabel({ ...entry, success: true, event: event({ signal_outcome: 'accepted' }) })).toBe('Accepted');
+    const blocked: EnforcementLogEntry = { ...entry, mode: 'correlation', success: true, failure_reason: undefined, event: event({ signal_outcome: 'blocked' }) };
+    expect(enforcementResultLabel(blocked)).toBe('Blocked');
+    expect(enforcementFailed(blocked)).toBe(false);
+    expect(enforcementFacetValues(blocked, 'result')).toEqual(['Blocked']);
     expect(filterEnforcement([entry], { policy: 'Kill miners' }, 'xmrig')).toHaveLength(1);
     expect(filterEnforcement([entry], {}, 'gone')).toHaveLength(1);
+  });
+
+  test('enforcement outcome counts a request once, its later outcome only when it failed, and chains by name', () => {
+    const kill = (over: Partial<EnforcementLogEntry>): EnforcementLogEntry => ({ timestamp: 't', recorded_at: 't', policy_id: 0, policy_name: 'Correlation: A', action: 'kill', success: true, mode: 'correlation', event: event({ signal_outcome: 'accepted' }), ...over });
+    const out = enforcementOutcome([
+      kill({}),
+      kill({ policy_name: 'Correlation: B' }),
+      kill({ policy_name: 'Correlation: B', success: false, event: event({ signal_outcome: 'requested' }) }),
+      kill({ policy_name: 'Correlation: B', mode: 'deferred_outcome', success: false, event: event({ signal_outcome: 'expired' }) }),
+      kill({ policy_id: 7, policy_name: 'Kill miners', mode: 'userspace' }),
+    ]);
+    expect(out.enforcing).toBe(4);
+    expect(out.failed).toBe(1);
+    expect(out.top).toEqual([
+      { name: 'Correlation: B', action: 'kill', count: 2 },
+      { name: 'Correlation: A', action: 'kill', count: 1 },
+      { name: 'Kill miners', action: 'kill', count: 1 },
+    ]);
   });
 });
 

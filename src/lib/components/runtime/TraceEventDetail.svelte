@@ -11,7 +11,7 @@
   import Badge from '#lib/components/ui/Badge.svelte';
   import Button from '#lib/components/ui/Button.svelte';
   import DateTime from '#lib/components/ui/DateTime.svelte';
-  import { eventActionName, enforcementModeLabel, uidLabel } from './explore';
+  import { eventActionName, enforcementFailed, enforcementModeLabel, enforcementResultLabel, uidLabel } from './explore';
   import { tacticForEvent, mitreForEvent } from './mitre';
 
   let {
@@ -61,18 +61,21 @@
     <section class="group">
       <h3>Enforcement</h3>
       <dl>
-        <dt>Policy</dt><dd>{entry.policy_name || 'Unnamed policy'} <span class="muted">#{entry.policy_id}</span></dd>
+        <dt>Policy</dt><dd>{entry.policy_name || 'Unnamed policy'}{#if entry.policy_id > 0} <span class="muted">#{entry.policy_id}</span>{/if}</dd>
         <dt>Action</dt><dd>{entry.action}</dd>
         <dt>Where enforced</dt><dd>{enforcementModeLabel(entry.mode)}</dd>
         <dt>Result</dt>
         <dd>
-          {entry.event?.signal_outcome || (entry.success ? 'Operation accepted' : 'Failed')}
-          {#if !entry.success && entry.failure_reason}<span class="muted"> · {entry.failure_reason}</span>{/if}
+          {enforcementResultLabel(entry)}
+          {#if enforcementFailed(entry) && entry.failure_reason}<span class="muted"> · {entry.failure_reason}</span>{/if}
         </dd>
         <dt>Recorded</dt><dd><DateTime value={entry.recorded_at || entry.timestamp} seconds /></dd>
       </dl>
       {#if entry.mode === 'kernel'}<p class="note">A kernel signal request was accepted; that alone does not confirm the process exited.</p>{/if}
-      {#if entry.mode === 'deferred_outcome'}<p class="note">Deferred request: it fires at the process's next traced system call before it expires; an idle process can survive.</p>{/if}
+      {#if entry.mode === 'deferred'}<p class="note">Deferred request: it fires at the process's next traced system call before it expires; an idle process can survive.</p>{/if}
+      {#if entry.event?.signal_outcome === 'requested'}<p class="note">Sent before its outcome was known; the outcome follows as a separate entry with the same name.</p>{/if}
+      {#if entry.event?.signal_outcome === 'blocked'}<p class="note">BPF-LSM refused this step and the process exited before the kill reached it.</p>{/if}
+      {#if entry.mode === 'deferred_outcome'}<p class="note">The outcome of an earlier kill request for this process, not a new action.</p>{/if}
     </section>
   {/if}
 

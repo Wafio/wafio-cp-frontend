@@ -44,6 +44,8 @@
     enforcementFacetValues,
     enforcementMatchesSearch,
     enforcementModeLabel,
+    enforcementFailed,
+    enforcementResultLabel,
     eventActionName,
     filterEnforcement,
     filterTraceEvents,
@@ -276,7 +278,7 @@
   }
 
   const traceColumns: DataTableColumn<TraceEvent>[] = [
-    { key: 'time', label: 'Time', nowrap: true, width: '11rem' },
+    { key: 'time', label: 'Time' },
     { key: 'severity', label: 'Severity', nowrap: true },
     { key: 'event', label: 'Event', rowHeader: true },
     { key: 'process', label: 'Process' },
@@ -287,7 +289,7 @@
   ];
 
   const enforcementColumns: DataTableColumn<EnforcementLogEntry>[] = [
-    { key: 'time', label: 'Time', nowrap: true, width: '11rem' },
+    { key: 'time', label: 'Time' },
     { key: 'policy', label: 'Policy', rowHeader: true },
     { key: 'action', label: 'Action', nowrap: true },
     { key: 'mode', label: 'Where enforced', nowrap: true },
@@ -470,14 +472,14 @@
             {#if column.key === 'time'}
               <DateTime value={row.timestamp} seconds />
             {:else if column.key === 'policy'}
-              {row.policy_name || 'Unnamed policy'} <span class="muted">#{row.policy_id}</span>
+              {row.policy_name || 'Unnamed policy'}{#if row.policy_id > 0} <span class="muted">#{row.policy_id}</span>{/if}
             {:else if column.key === 'action'}
               <Badge tone={enforcementTone(row.action)}>{row.action}</Badge>
             {:else if column.key === 'mode'}
               {enforcementModeLabel(row.mode)}
             {:else if column.key === 'result'}
-              <span class={row.success ? '' : 'failed'}>{row.event?.signal_outcome || (row.success ? 'Accepted' : 'Failed')}</span>
-              {#if !row.success && row.failure_reason}<span class="muted"> · {row.failure_reason}</span>{/if}
+              <span class={enforcementFailed(row) ? 'failed' : ''}>{enforcementResultLabel(row)}</span>
+              {#if enforcementFailed(row) && row.failure_reason}<span class="muted"> · {row.failure_reason}</span>{/if}
             {:else if column.key === 'process'}
               <code>{row.event?.comm || 'n/a'}</code> <span class="muted">PID {row.event?.pid ?? 'n/a'}</span>
             {:else if column.key === 'event'}
@@ -556,12 +558,19 @@
   .muted { color: var(--text-muted); font-size: var(--fs-xs); }
   .mono { font-family: var(--font-mono); font-size: var(--fs-xs); }
   code { font-size: var(--fs-xs); }
-  .clip { display: inline-block; max-width: 28rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+  /* Two lines at most: a one-line description held the table wider than the space next to the sidebar. */
+  .clip { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; min-width: 10rem; max-width: 28rem; overflow: hidden; overflow-wrap: anywhere; }
   .failed { color: var(--danger); }
+  /* The time may take two lines (date, then time) when the table is short of room. */
+  .results :global(td .dt) { display: inline-block; min-width: 6.5rem; white-space: normal; }
   .results :global(.sev-row-critical > td:first-child) { box-shadow: inset 3px 0 0 var(--sev-critical); }
   .results :global(.sev-row-high > td:first-child) { box-shadow: inset 3px 0 0 var(--sev-high); }
-  @media (max-width: 900px) {
+  /* Below 1400px the facets sit above the table, in columns, so the table keeps the full width. */
+  @media (max-width: 1400px) {
     .layout { grid-template-columns: minmax(0, 1fr); }
+    .facet-stack { grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); }
+  }
+  @media (max-width: 900px) {
     .toolbar-end { margin-left: 0; }
     .input { min-width: 0; width: 100%; }
     .field :global(.severity-filter) { min-width: 0; }
