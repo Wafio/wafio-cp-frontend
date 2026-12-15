@@ -164,16 +164,59 @@ export function enforcementFacetValues(entry: EnforcementLogEntry, facet: Enforc
     case 'mode':
       return [enforcementModeLabel(entry.mode)];
     case 'result':
-      return [entry.success ? 'Accepted' : 'Failed'];
+      return [enforcementResultLabel(entry)];
   }
+}
+
+/** The result of an entry: a kill sent before its outcome reads Requested; its outcome follows as a deferred_outcome entry. */
+export function enforcementResultLabel(entry: EnforcementLogEntry): string {
+  switch (entry.event?.signal_outcome) {
+    case 'requested':
+      return 'Requested';
+    case 'blocked':
+      return 'Blocked';
+    case 'expired':
+      return 'Expired';
+    case 'unknown':
+      return 'Unknown';
+  }
+  return entry.success ? 'Accepted' : 'Failed';
+}
+
+/** Counts of the Enforcement outcomes card and its three most active policies. */
+export function enforcementOutcome(entries: EnforcementLogEntry[]) {
+  const counts = { enforcing: 0, alert: 0, simulate: 0, failed: 0 };
+  const policies = new Map<string, { name: string; action: string; count: number }>();
+  for (const entry of entries) {
+    if (enforcementFailed(entry)) counts.failed += 1;
+    // The outcome of an earlier request: counted once, with that request.
+    if (entry.mode === 'deferred_outcome') continue;
+    if (entry.action === 'kill' || entry.action === 'block') counts.enforcing += 1;
+    else if (entry.action === 'alert') counts.alert += 1;
+    else if (entry.action === 'simulate') counts.simulate += 1;
+    // Every correlation chain is policy 0: those go by name.
+    const key = entry.policy_id > 0 ? `#${entry.policy_id}` : `name:${entry.policy_name}`;
+    const item = policies.get(key) ?? { name: entry.policy_name || `Policy #${entry.policy_id}`, action: entry.action, count: 0 };
+    item.count += 1;
+    policies.set(key, item);
+  }
+  const top = [...policies.values()].sort((a, b) => b.count - a.count).slice(0, 3);
+  return { ...counts, total: entries.length, top };
+}
+
+/** Whether the entry did not take effect; a request still waiting for its outcome has not failed. */
+export function enforcementFailed(entry: EnforcementLogEntry): boolean {
+  return !entry.success && entry.event?.signal_outcome !== 'requested';
 }
 
 export function enforcementModeLabel(mode: EnforcementLogEntry['mode'] | string | undefined): string {
   switch (mode) {
     case 'kernel':
       return 'Kernel signal';
-    case 'deferred_outcome':
+    case 'deferred':
       return 'Deferred request';
+    case 'deferred_outcome':
+      return 'Outcome of an earlier request';
     case 'userspace':
       return 'Userspace';
     case 'correlation':

@@ -409,7 +409,7 @@
     { key: 'tactic', label: 'Tactic', sortable: true, sortValue: (g) => g.tactic },
     { key: 'incidents', label: 'Incidents', sortable: true, firstSortDir: 'desc', sortValue: (g) => g.incidents.length },
     { key: 'events', label: 'Events', align: 'right', sortable: true, firstSortDir: 'desc', sortValue: (g) => g.eventCount },
-    { key: 'last', label: 'Last seen', nowrap: true, sortable: true, firstSortDir: 'desc', sortValue: (g) => Date.parse(g.lastSeen) || 0 },
+    { key: 'last', label: 'Last seen', sortable: true, firstSortDir: 'desc', sortValue: (g) => Date.parse(g.lastSeen) || 0 },
   ]);
 
   /** The suppressed group as currently loaded (its incidents change as they are resolved). */
@@ -681,6 +681,11 @@
   .nowrap { white-space: nowrap; }
   .sample-line { max-width: 28rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row-actions { white-space: nowrap; text-align: right; }
+  /* Next to the sidebar below 1440px the three group actions and the last-seen time take two lines, so the queue needs no sideways scroll. */
+  @media (max-width: 1440px) {
+    .queue :global(.ui-dt-actions-inner) { display: grid; grid-template-columns: auto auto; justify-items: end; }
+    .queue :global(td .dt) { display: inline-block; min-width: 6.5rem; white-space: normal; }
+  }
   tr.highlight td { background: var(--accent-soft); }
   .triage :global(tr.highlight > td), .triage :global(tr.highlight > th) { background: var(--accent-soft); }
   .bulk-body { display: grid; gap: var(--sp-2); font-size: var(--fs-sm); }

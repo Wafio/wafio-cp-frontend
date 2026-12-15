@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { TraceStatus } from '../src/lib/api';
-import { correlationSummary, lsmSummary } from '../src/lib/trace-status';
+import { correlationSummary, enforcementSummary, lsmSummary } from '../src/lib/trace-status';
 import { killBlocking } from '../src/lib/components/runtime/policy';
 
 const base: TraceStatus = {
@@ -26,6 +26,10 @@ describe('lsmSummary', () => {
     expect(lsmSummary(blocking)).toBe('On · 1 Kill policy blocks before the kill · 3 operations blocked');
     expect(lsmSummary({ ...blocking, lsm_state: 'unverified', lsm_policies: 2 })).toContain('2 Kill policies block');
   });
+  test('without a blocking Kill policy it says who uses it, not "0 operations blocked"', () => {
+    expect(lsmSummary({ ...blocking, lsm_policies: 0, correlation_rules: 2 })).toBe('On · only kill chains use it');
+    expect(lsmSummary({ ...blocking, lsm_policies: 0 })).toBe('On · no Kill policy or kill chain uses it');
+  });
   test('every other state says Kill only kills', () => {
     for (const state of ['off', 'kernel_lacks_bpf', 'missing_object', 'failed']) {
       expect(lsmSummary({ ...base, lsm_state: state })).toContain('Kill only kills');
@@ -47,6 +51,14 @@ describe('killBlocking', () => {
     expect(killBlocking({ ...kill, enabled: false }, blocking)).toBeNull();
     expect(killBlocking(kill, { ...blocking, lsm_state: 'off' })).toBeNull();
     expect(killBlocking(kill, base)).toBeNull();
+  });
+});
+
+describe('enforcementSummary', () => {
+  test('counts the kill chains next to the policies', () => {
+    expect(enforcementSummary({ ...base, enforcement: true, policies_total: 0, correlation_rules: 2 })).toBe('Enforcing · 0 policies · 2 kill chains');
+    expect(enforcementSummary({ ...base, enforcement: true, policies_total: 1 }, true)).toBe('Enforcing · 1 policy loaded');
+    expect(enforcementSummary({ ...base, enforcement: false, correlation_rules: 1 })).toBe('Detection only');
   });
 });
 

@@ -11,7 +11,7 @@
   import Button from '#lib/components/ui/Button.svelte';
   import { isTimeRangeKey, timeRangeLabel, type TimeRangeKey } from '#lib/components/ui/time-range.js';
   import { tacticBreakdown } from './mitre';
-  import type { TraceFacet, FacetFilters } from './explore';
+  import { enforcementOutcome, type TraceFacet, type FacetFilters } from './explore';
 
   type Stats = Partial<TraceStats> & { severity_window_range?: string };
 
@@ -52,22 +52,7 @@
         : `window ${countedRange}`,
   );
 
-  const outcome = $derived.by(() => {
-    const counts = { enforcing: 0, alert: 0, simulate: 0, failed: 0 };
-    const policies = new Map<string, { name: string; action: string; count: number }>();
-    for (const entry of enforcement) {
-      if (entry.action === 'kill' || entry.action === 'block') counts.enforcing += 1;
-      else if (entry.action === 'alert') counts.alert += 1;
-      else if (entry.action === 'simulate') counts.simulate += 1;
-      if (!entry.success) counts.failed += 1;
-      const key = `${entry.policy_id}`;
-      const item = policies.get(key) ?? { name: entry.policy_name || `Policy #${entry.policy_id}`, action: entry.action, count: 0 };
-      item.count += 1;
-      policies.set(key, item);
-    }
-    const top = [...policies.values()].sort((a, b) => b.count - a.count).slice(0, 3);
-    return { ...counts, total: enforcement.length, top };
-  });
+  const outcome = $derived(enforcementOutcome(enforcement));
 
   function barWidth(count: number): number {
     if (count <= 0 || tacticLogMax <= 0) return 0;

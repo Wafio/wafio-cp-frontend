@@ -1534,7 +1534,8 @@ export interface TraceEvent {
   container_id?: string;
   k8s_pod?: string;
   k8s_namespace?: string;
-  signal_outcome?: 'requested' | 'accepted' | 'failed' | 'expired' | 'unknown';
+  /** blocked: BPF-LSM refused the step that completed a kill chain and the process exited before the kill. */
+  signal_outcome?: 'requested' | 'accepted' | 'blocked' | 'failed' | 'expired' | 'unknown';
   event_id?: string;
   process_start_ns?: string;
   signal_error?: number;
@@ -1782,7 +1783,8 @@ export interface EnforcementLogEntry {
   action: string;
   success: boolean;
   failure_reason?: string;
-  mode?: 'kernel' | 'userspace' | 'deferred_outcome' | 'correlation';
+  /** deferred: a kernel request; deferred_outcome: the outcome of an earlier request, not a new action. */
+  mode?: 'kernel' | 'userspace' | 'deferred' | 'deferred_outcome' | 'correlation';
   event: TraceEvent;
 }
 

@@ -176,7 +176,7 @@
     }}
   >
     <p class="context">
-      A chain raises the event that completes it to critical when its stages happen in order, on the same process tree or container, within the maximum span.
+      A chain raises the event that completes it to critical when its stages happen in order, in the same process or the same cgroup (container) of one host, within the maximum span.
       Applies to every host of the project.
     </p>
     {#if rule?.built_in}

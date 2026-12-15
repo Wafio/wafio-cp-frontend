@@ -46,7 +46,13 @@ export function lsmSummary(s: TraceStatus | null | undefined): string {
     case 'active':
     case 'unverified': {
       const n = s.lsm_policies ?? 0;
-      const base = `On · ${formatNumber(n)} Kill ${n === 1 ? 'policy blocks' : 'policies block'} before the kill · ${formatNumber(s.lsm_denied ?? 0)} operations blocked`;
+      // Kill chains block their own last steps; Correlation kills counts those.
+      const base =
+        n > 0
+          ? `On · ${formatNumber(n)} Kill ${n === 1 ? 'policy blocks' : 'policies block'} before the kill · ${formatNumber(s.lsm_denied ?? 0)} operations blocked`
+          : count(s.correlation_rules) > 0
+            ? 'On · only kill chains use it'
+            : 'On · no Kill policy or kill chain uses it';
       return s.lsm_state === 'unverified' ? `${base} (the kernel's LSM list could not be read)` : base;
     }
     case 'off':
@@ -62,6 +68,15 @@ export function lsmSummary(s: TraceStatus | null | undefined): string {
     default:
       return s.lsm_state;
   }
+}
+
+/** The policy engine: Kill and Alert policies, and the kill chains it runs; `loaded` says "policies loaded". */
+export function enforcementSummary(s: TraceStatus, loaded = false): string {
+  if (!s.enforcement) return 'Detection only';
+  const n = count(s.policies_total);
+  const chains = count(s.correlation_rules);
+  const policies = `Enforcing · ${formatNumber(n)} ${n === 1 ? 'policy' : 'policies'}${loaded ? ' loaded' : ''}`;
+  return chains > 0 ? `${policies} · ${formatNumber(chains)} kill ${chains === 1 ? 'chain' : 'chains'}` : policies;
 }
 
 /** Kill chains on this host; "Not reported" for agents without the field. */

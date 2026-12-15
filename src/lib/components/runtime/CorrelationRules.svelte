@@ -122,7 +122,7 @@
     <div>
       <h2 id="corr-title" class="section-title">Correlation chains</h2>
       <p class="caption">
-        Multi-stage chains evaluated as events arrive from every host of the project; a completed chain raises its last event to critical, and a chain set to kill is also stopped on the host by its agent.
+        Multi-stage chains evaluated on each host of the project as its events arrive; a completed chain raises its last event to critical, and a chain set to kill is also stopped on the host by its agent.
         {formatNumber(rules.filter((r) => r.enabled).length)} of {formatNumber(rules.length)} enabled.
       </p>
     </div>
