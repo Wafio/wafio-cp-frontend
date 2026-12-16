@@ -49,8 +49,7 @@
   .ui-inline-error {
     display: flex;
     align-items: baseline;
-    flex-wrap: wrap;
-    gap: var(--sp-1) var(--sp-2);
+    gap: var(--sp-2);
     margin: var(--sp-1) 0 0;
     font-size: var(--fs-sm);
     line-height: 1.45;
@@ -58,9 +57,10 @@
   }
   .ui-inline-error:focus { outline: none; }
   .ui-inline-error:focus-visible { outline: var(--ring-width) solid var(--ring-color); outline-offset: 2px; border-radius: 2px; }
-  .ui-inline-error-icon { color: var(--danger); display: inline-flex; align-self: center; }
+  .ui-inline-error-icon { color: var(--danger); flex: none; }
   .ui-inline-error-text { min-width: 0; overflow-wrap: anywhere; }
   .ui-inline-error-retry {
+    flex: none;
     border: 0;
     background: none;
     padding: 0;
