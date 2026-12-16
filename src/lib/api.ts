@@ -83,7 +83,7 @@ export interface ApiError {
   host?: string;
   /** 409 ACME_REQUEST_TOO_SOON: seconds until a new request is accepted. */
   retry_after?: number;
-  /** 409 AGENT_TOO_OLD: the part the agent cannot apply (redirects, compression, static_files, cache). */
+  /** 409 AGENT_TOO_OLD: the part the agent cannot apply (redirects, compression, static_files, cache, path_upstreams). */
   feature?: string;
   /** 409 AGENT_TOO_OLD, FEATURE_UNSUPPORTED: the name of the WAF agent. */
   agent?: string;
@@ -1855,8 +1855,25 @@ export interface ProxyConfig {
   reject_invalid_path_encoding?: boolean | null;
   /** A path the application lives under; it is removed before the request reaches the application. Absent = none. */
   strip_path_prefix?: string;
+  /** Paths that go to another backend, at most 32. Absent, null or empty = none. */
+  path_upstreams?: PathUpstream[] | null;
   /** Keys added by newer control planes (e.g. trusted_proxies) pass through untouched. */
   [key: string]: unknown;
+}
+
+/** One entry of proxy_config.path_upstreams (internal/domain/proxyconfig.go PathUpstream). */
+export interface PathUpstream {
+  path: string;
+  /** http://, https://, unix:/socket, http://unix:/socket:, fcgi://host[:port] or fcgi:unix:/socket. */
+  upstream_url: string;
+  /** The backend sees /users for /api/users. Default false. */
+  strip_path?: boolean;
+  /** FastCGI backends only: absolute folder, empty for none. */
+  fcgi_doc_root?: string;
+  /** FastCGI backends only: empty for index.php. */
+  fcgi_index?: string;
+  /** FastCGI backends only: keep the connection open between requests. Default false. */
+  fcgi_keep_conn?: boolean;
 }
 
 /** Derived warning about an app's client-IP trust settings; never stored. */

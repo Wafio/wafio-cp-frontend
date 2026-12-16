@@ -11,13 +11,27 @@
  * Timeouts keep the domain's tri-state: 0 = unset (the agent default
  * applies), -1 = unlimited, >0 = milliseconds.
  */
-import type { AgentRoute, AgentRouteBody, App, AppUpdateBody, ProxyConfig } from '../../api';
+import type { AgentRoute, AgentRouteBody, App, AppUpdateBody, PathUpstream, ProxyConfig } from '../../api';
 import { formatDate } from '../../format';
-import { isIP, isIPOrCIDR, parseCIDR, parseList } from '../../validation';
+import { isIP, isIPOrCIDR, isIPv6, parseCIDR, parseList } from '../../validation';
 
 export type UpstreamType = 'http' | 'fcgi';
 export type ProtectionMode = 'block' | 'monitor';
 export type HostHeaderMode = 'preserve' | 'upstream' | 'custom';
+
+/** One path that goes to its own backend (proxy_config.path_upstreams). The address is written like the main upstream. */
+export interface PathUpstreamForm {
+  path: string;
+  upstreamType: UpstreamType;
+  /** Address without the `fcgi:` prefix. */
+  upstreamAddr: string;
+  /** Remove the path before the request reaches the backend. */
+  stripPath: boolean;
+  fcgiDocRoot: string;
+  /** Empty means index.php. */
+  fcgiIndex: string;
+  fcgiKeepConn: boolean;
+}
 
 /** One request/response header rule: set a header, or remove one. */
 export interface HeaderRule {
@@ -41,6 +55,8 @@ export interface ProxyForm {
   hostValue: string;
   /** proxy_config.strip_path_prefix: '' for none, else a path such as /shop. */
   stripPathPrefix: string;
+  /** proxy_config.path_upstreams; the order of the rows has no meaning. */
+  pathUpstreams: PathUpstreamForm[];
   /** proxy_config.trust_forwarded; absent or null = false. */
   trustForwarded: boolean;
   /** proxy_config.trusted_proxies as editable text, one IP or CIDR per line. */
@@ -105,6 +121,10 @@ export const PROXY_LIMITS = Object.freeze({
 export const DEFAULT_LISTEN_PORT = 8080;
 export const DEFAULT_FCGI_INDEX = 'index.php';
 
+export function emptyPathUpstream(): PathUpstreamForm {
+  return { path: '', upstreamType: 'http', upstreamAddr: '', stripPath: false, fcgiDocRoot: '', fcgiIndex: '', fcgiKeepConn: false };
+}
+
 export function defaultProxyForm(): ProxyForm {
   return {
     connectMs: TIMEOUT_DEFAULT,
@@ -120,6 +140,7 @@ export function defaultProxyForm(): ProxyForm {
     hostMode: 'preserve',
     hostValue: '',
     stripPathPrefix: '',
+    pathUpstreams: [],
     // A new route trusts no forwarded header: the socket is the client.
     trustForwarded: false,
     trustedProxies: '',
@@ -152,6 +173,7 @@ export function cloneRouteForm(form: RouteForm): RouteForm {
       ...form.proxy,
       reqHeaders: form.proxy.reqHeaders.map((r) => ({ ...r })),
       respHeaders: form.proxy.respHeaders.map((r) => ({ ...r })),
+      pathUpstreams: form.proxy.pathUpstreams.map((r) => ({ ...r })),
       extra: { ...form.proxy.extra },
     },
   };
@@ -197,6 +219,7 @@ export const MANAGED_PROXY_KEYS: readonly string[] = Object.freeze([
   'idle_conn_ms',
   'host_header',
   'strip_path_prefix',
+  'path_upstreams',
   'req_headers',
   'resp_headers',
   'trust_forwarded',
@@ -218,6 +241,19 @@ function unmanagedProxyKeys(cfg: object): Record<string, unknown> {
   return extra;
 }
 
+export function pathUpstreamFormFrom(entry: PathUpstream | null | undefined): PathUpstreamForm {
+  const upstream = parseUpstream(entry?.upstream_url);
+  return {
+    path: typeof entry?.path === 'string' ? entry.path : '',
+    upstreamType: upstream.type,
+    upstreamAddr: upstream.addr,
+    stripPath: entry?.strip_path === true,
+    fcgiDocRoot: entry?.fcgi_doc_root ?? '',
+    fcgiIndex: entry?.fcgi_index ?? '',
+    fcgiKeepConn: entry?.fcgi_keep_conn === true,
+  };
+}
+
 export function proxyFormFrom(pc: ProxyConfig | null | undefined): ProxyForm {
   const cfg = pc && typeof pc === 'object' ? pc : {};
   const mode = cfg.host_header?.mode;
@@ -235,6 +271,7 @@ export function proxyFormFrom(pc: ProxyConfig | null | undefined): ProxyForm {
     hostMode: mode === 'upstream' || mode === 'custom' ? mode : 'preserve',
     hostValue: cfg.host_header?.value ?? '',
     stripPathPrefix: typeof cfg.strip_path_prefix === 'string' ? cfg.strip_path_prefix : '',
+    pathUpstreams: Array.isArray(cfg.path_upstreams) ? cfg.path_upstreams.map(pathUpstreamFormFrom) : [],
     // Absent or null means not trusted; only explicit true opts in.
     trustForwarded: cfg.trust_forwarded === true,
     trustedProxies: Array.isArray(cfg.trusted_proxies) ? cfg.trusted_proxies.filter((v): v is string => typeof v === 'string').join('\n') : '',
@@ -302,6 +339,28 @@ export function headerRulesTo(rules: readonly HeaderRule[]): { add: Record<strin
   return { add, remove };
 }
 
+/** The stored address of a backend. FastCGI is `fcgi:unix:/socket` or `fcgi://host:port`: agents up to v2.3.0 refuse `fcgi:host:port`. */
+export function storedUpstream(row: Pick<PathUpstreamForm, 'upstreamType' | 'upstreamAddr'>): string {
+  const addr = row.upstreamAddr.trim();
+  if (row.upstreamType !== 'fcgi') return addr;
+  const bare = addr.replace(/^fcgi:/, '').replace(/^\/\//, '');
+  return bare.startsWith('unix:') ? `fcgi:${bare}` : `fcgi://${bare}`;
+}
+
+/** Rows → entries. Defaults are left out, and the FastCGI keys of an HTTP backend are never sent. */
+export function pathUpstreamsTo(rows: readonly PathUpstreamForm[]): PathUpstream[] {
+  return rows.map((row) => {
+    const entry: PathUpstream = { path: row.path.trim(), upstream_url: storedUpstream(row) };
+    if (row.stripPath) entry.strip_path = true;
+    if (row.upstreamType === 'fcgi') {
+      if (row.fcgiDocRoot.trim()) entry.fcgi_doc_root = row.fcgiDocRoot.trim();
+      if (row.fcgiIndex.trim()) entry.fcgi_index = row.fcgiIndex.trim();
+      if (row.fcgiKeepConn) entry.fcgi_keep_conn = true;
+    }
+    return entry;
+  });
+}
+
 /** Form → proxy_config: unmanaged keys first, then every key the form edits. */
 export function proxyConfigFrom(p: ProxyForm): ProxyConfig {
   return {
@@ -321,6 +380,7 @@ export function proxyConfigFrom(p: ProxyForm): ProxyConfig {
     host_header: { mode: p.hostMode, value: p.hostMode === 'custom' ? p.hostValue.trim() : '' },
     // Left out when empty: the save replaces the whole object, so a missing key is no prefix.
     ...(p.stripPathPrefix.trim() ? { strip_path_prefix: p.stripPathPrefix.trim() } : {}),
+    ...(p.pathUpstreams.length > 0 ? { path_upstreams: pathUpstreamsTo(p.pathUpstreams) } : {}),
     req_headers: headerRulesTo(p.reqHeaders),
     resp_headers: headerRulesTo(p.respHeaders),
     trust_forwarded: p.trustForwarded,
@@ -427,12 +487,9 @@ export function proxyErrorField(message: string | null | undefined): RouteField 
   return null;
 }
 
-/** Stored upstream string: `fcgi:` + address for FastCGI. */
+/** The stored address of the main upstream, empty while the field is. */
 export function upstreamFrom(form: Pick<RouteForm, 'upstreamType' | 'upstreamAddr'>): string {
-  const addr = form.upstreamAddr.trim();
-  if (!addr) return '';
-  if (form.upstreamType === 'fcgi') return 'fcgi:' + addr.replace(/^fcgi:/, '');
-  return addr;
+  return form.upstreamAddr.trim() ? storedUpstream(form) : '';
 }
 
 /**
@@ -509,11 +566,19 @@ export function needsAppUpdateAfterCreate(form: RouteForm): boolean {
 
 // ── Validation ──────────────────────────────────────────────────────────────
 
+/** The keys of a row of the paths list that have a field of their own. */
+export type PathRowKey = 'path' | 'upstreamAddr' | 'fcgiDocRoot' | 'fcgiIndex';
+
+/** A field of one row of the paths list, such as `pathUpstreams.2.path`. */
+export type PathUpstreamField = `pathUpstreams.${number}.${PathRowKey}`;
+
 export type RouteField =
   | 'name'
   | 'upstreamAddr'
   | 'fcgiDocRoot'
   | 'fcgiIndex'
+  | 'pathUpstreams'
+  | PathUpstreamField
   | 'listenHost'
   | 'listenPort'
   | 'proxy.connectMs'
@@ -534,11 +599,15 @@ export type RouteField =
 
 export type RouteErrors = Partial<Record<RouteField, string>>;
 
-export const ROUTE_FIELD_LABELS: Record<RouteField, string> = {
+/** Fields with a label of their own; a row of the paths list is labelled by its position. */
+export type FixedRouteField = Exclude<RouteField, PathUpstreamField>;
+
+export const ROUTE_FIELD_LABELS: Record<FixedRouteField, string> = {
   name: 'Name',
   upstreamAddr: 'Upstream',
   fcgiDocRoot: 'Document root',
   fcgiIndex: 'Index file',
+  pathUpstreams: 'Backends by path',
   listenHost: 'Listen address',
   listenPort: 'Listen port',
   'proxy.connectMs': 'Connect timeout',
@@ -558,6 +627,17 @@ export const ROUTE_FIELD_LABELS: Record<RouteField, string> = {
   'proxy.respHeaders': 'Response headers',
 };
 
+const PATH_ROW_KEY_OF: Record<PathUpstreamKey, PathRowKey> = { path: 'path', upstream_url: 'upstreamAddr', fcgi_doc_root: 'fcgiDocRoot', fcgi_index: 'fcgiIndex' };
+const PATH_ROW_LABEL: Record<PathRowKey, string> = { path: 'path', upstreamAddr: 'address', fcgiDocRoot: 'document root', fcgiIndex: 'index file' };
+
+/** The field of one row: `pathUpstreams.1.upstreamAddr` for the address of the second backend. */
+export const pathRowField = (index: number, key: PathRowKey): PathUpstreamField => `pathUpstreams.${index}.${key}`;
+
+/** The field a key of the server's `path_upstreams[1].upstream_url` belongs to. */
+export const pathRowFieldOf = (index: number, key: PathUpstreamKey): PathUpstreamField => pathRowField(index, PATH_ROW_KEY_OF[key]);
+
+const PATH_ROW_FIELD = /^pathUpstreams\.(\d+)\.(path|upstreamAddr|fcgiDocRoot|fcgiIndex)$/;
+
 export const STRIP_PREFIX_MESSAGE = 'Enter a path that starts with /, such as /shop, without spaces, ?, #, % or . and .. parts, up to 256 characters.';
 
 /** Why a path prefix is refused (domain.CheckStripPathPrefix), or null: '/' and segments, no empty, . or .. segment, printable ASCII without space, ?, #, % or backslash, at most 256 bytes. '' is no prefix. */
@@ -565,6 +645,127 @@ export function checkStripPathPrefix(prefix: string): string | null {
   if (prefix === '') return null;
   if (!prefix.startsWith('/') || prefix.length > 256 || /[^!-~]|[?#%\\]/.test(prefix)) return STRIP_PREFIX_MESSAGE;
   return prefix.slice(1).split('/').some((segment) => segment === '' || segment === '.' || segment === '..') ? STRIP_PREFIX_MESSAGE : null;
+}
+
+export const FCGI_INDEX_HINT = `Default: ${DEFAULT_FCGI_INDEX}. A folder that has its own index file runs that file, for example /wp-admin/, when the agent can read the document root.`;
+
+export const FCGI_KEEP_CONN_HINT =
+  'Same as nginx fastcgi_keep_conn. Off, the agent opens a new connection to PHP-FPM for each request. Turn it on only if PHP is at least 8.2.36, 8.3.37, 8.4.28 or 8.5.13 for its 8.2, 8.3, 8.4 or 8.5 series; 8.1 and older are not fixed. Unfixed PHP-FPM can run part of a request body as a second request (CVE-2026-129289). Agents released before this option ignore it and keep connections open.';
+
+export const PATH_UPSTREAMS_MAX = 32;
+
+/** The sentences of domain.CheckPathUpstreams; delivery-checks.json holds the cases. */
+export const PATH_UPSTREAM_MESSAGES = Object.freeze({
+  max: 'Up to 32 paths.',
+  once: 'Each path can be used once.',
+  url: 'Enter http://host:port, https://host:port, unix:/path/to.sock, http://unix:/path/to.sock: or, for FastCGI, fcgi://host:port or fcgi:unix:/path/to.sock. No user name, path, ? or #, up to 512 characters.',
+  websocket: 'Write http:// or https:// for a WebSocket backend. The upgrade works on it.',
+  port: 'Enter a port from 1 to 65535.',
+  docRoot: 'Enter a full path that starts with /, such as /srv/blog, up to 512 characters, without control characters.',
+  index: 'Enter a file name such as index.php, up to 128 characters, without a leading /, spaces, ?, #, % or . and .. parts.',
+});
+
+/** An entry of proxy_config.path_upstreams as the checks read it. */
+export type PathUpstreamEntry = PathUpstream;
+
+export type PathUpstreamKey = 'path' | 'upstream_url' | 'fcgi_doc_root' | 'fcgi_index';
+
+/** A refused entry (index of the list, key of the entry), or the list itself (index -1, key null). */
+export interface PathUpstreamProblem {
+  index: number;
+  key: PathUpstreamKey | null;
+  message: string;
+}
+
+const utf8Length = (text: string): number => new TextEncoder().encode(text).length;
+
+function validPort(port: string): boolean {
+  return /^[0-9]{1,5}$/.test(port) && Number(port) >= 1 && Number(port) <= 65_535;
+}
+
+/** A host name or IPv4 address of A-Z a-z 0-9 . - _, or an IPv6 address without a zone, as the text between brackets. */
+function validHost(host: string, bracketed: boolean): boolean {
+  return bracketed ? isIPv6(host) : /^[A-Za-z0-9._-]+$/.test(host);
+}
+
+/** After the scheme: host or [IPv6], then :port, then nothing or a single /. The host unix with a colon is a socket path to the agent. */
+function checkHostPort(rest: string): string | null {
+  let auth = rest;
+  const slash = auth.indexOf('/');
+  if (slash >= 0) {
+    if (auth.slice(slash) !== '/') return PATH_UPSTREAM_MESSAGES.url;
+    auth = auth.slice(0, slash);
+  }
+  if (auth.includes('@')) return PATH_UPSTREAM_MESSAGES.url;
+  let host = auth;
+  let port: string | null = null;
+  const bracketed = auth.startsWith('[');
+  if (bracketed) {
+    const end = auth.indexOf(']');
+    if (end < 0) return PATH_UPSTREAM_MESSAGES.url;
+    host = auth.slice(1, end);
+    const tail = auth.slice(end + 1);
+    if (tail !== '') {
+      if (!tail.startsWith(':')) return PATH_UPSTREAM_MESSAGES.url;
+      port = tail.slice(1);
+    }
+  } else if (auth.includes(':')) {
+    host = auth.slice(0, auth.indexOf(':'));
+    port = auth.slice(auth.indexOf(':') + 1);
+  }
+  if (!validHost(host, bracketed) || (!bracketed && port !== null && host.toLowerCase() === 'unix')) return PATH_UPSTREAM_MESSAGES.url;
+  return port !== null && !validPort(port) ? PATH_UPSTREAM_MESSAGES.port : null;
+}
+
+/** Why an address of a path is refused (domain.checkPathUpstreamURL), or null. The scheme is in lower case. */
+export function checkPathUpstreamUrl(url: string): string | null {
+  if (url.length > 512 || /[^!-~]|[?#]/.test(url)) return PATH_UPSTREAM_MESSAGES.url;
+  if (/^wss?:\/\//i.test(url)) return PATH_UPSTREAM_MESSAGES.websocket;
+  for (const prefix of ['unix:', 'fcgi:unix:']) {
+    if (url.startsWith(prefix)) return url.startsWith('/', prefix.length) ? null : PATH_UPSTREAM_MESSAGES.url;
+  }
+  // http://unix:/socket: names a socket. Any other host called unix followed by a colon is refused by checkHostPort.
+  if (url.startsWith('http://unix:/')) return url.endsWith(':') ? null : PATH_UPSTREAM_MESSAGES.url;
+  for (const scheme of ['http://', 'https://', 'fcgi://']) {
+    if (url.startsWith(scheme)) return checkHostPort(url.slice(scheme.length));
+  }
+  return PATH_UPSTREAM_MESSAGES.url;
+}
+
+/**
+ * The first refused key of each entry, in list order, after the list itself when it is too long
+ * (domain.CheckPathUpstreams). An entry is judged by its path, then a path used before, its address, the document
+ * root and the index.
+ */
+export function pathUpstreamProblems(list: readonly PathUpstreamEntry[] | null | undefined): PathUpstreamProblem[] {
+  const entries = list ?? [];
+  if (entries.length > PATH_UPSTREAMS_MAX) return [{ index: -1, key: null, message: PATH_UPSTREAM_MESSAGES.max }];
+  const problems: PathUpstreamProblem[] = [];
+  const seen = new Set<string>();
+  entries.forEach((entry, index) => {
+    const e = entry ?? ({} as PathUpstreamEntry);
+    const path = e.path ?? '';
+    const docRoot = e.fcgi_doc_root ?? '';
+    const fcgiIndex = e.fcgi_index ?? '';
+    const refuse = (key: PathUpstreamKey, message: string) => problems.push({ index, key, message });
+    if (path === '' || checkStripPathPrefix(path)) return refuse('path', STRIP_PREFIX_MESSAGE);
+    if (seen.has(path)) return refuse('path', PATH_UPSTREAM_MESSAGES.once);
+    seen.add(path);
+    const url = checkPathUpstreamUrl(e.upstream_url ?? '');
+    if (url) return refuse('upstream_url', url);
+    if (docRoot !== '' && (!docRoot.startsWith('/') || utf8Length(docRoot) > 512 || /[\u0000-\u001f\u007f]/.test(docRoot))) {
+      return refuse('fcgi_doc_root', PATH_UPSTREAM_MESSAGES.docRoot);
+    }
+    if (fcgiIndex !== '' && (fcgiIndex.length > 128 || checkStripPathPrefix(`/${fcgiIndex}`))) return refuse('fcgi_index', PATH_UPSTREAM_MESSAGES.index);
+  });
+  return problems;
+}
+
+/** The first refusal as the server words it: the field with its position, and the sentence. Null when the list is valid. */
+export function checkPathUpstreams(list: readonly PathUpstreamEntry[] | null | undefined): { field: string; message: string } | null {
+  const first = pathUpstreamProblems(list)[0];
+  if (!first) return null;
+  return { field: first.key === null ? 'path_upstreams' : `path_upstreams[${first.index}].${first.key}`, message: first.message };
 }
 
 /** Only [A-Za-z0-9-] (domain validHeaderName). */
@@ -684,7 +885,7 @@ export function validateRouteForm(form: RouteForm, opts: ValidateRouteOptions = 
   }
 
   const p = form.proxy;
-  const timeouts: [RouteField, number][] = [
+  const timeouts: [FixedRouteField, number][] = [
     ['proxy.connectMs', p.connectMs],
     ['proxy.upstreamMs', p.upstreamMs],
     ['proxy.readMs', p.readMs],
@@ -695,7 +896,7 @@ export function validateRouteForm(form: RouteForm, opts: ValidateRouteOptions = 
     if (problem) errors[field] = problem;
   }
   const L = PROXY_LIMITS;
-  const ranges: [RouteField, number, number, number, string][] = [
+  const ranges: [FixedRouteField, number, number, number, string][] = [
     ['proxy.maxBodyBytes', p.maxBodyBytes, L.bodyMin, L.bodyMax, ' bytes'],
     ['proxy.readBuf', p.readBuf, L.bufMin, L.bufMax, ' bytes'],
     ['proxy.writeBuf', p.writeBuf, L.bufMin, L.bufMax, ' bytes'],
@@ -713,6 +914,17 @@ export function validateRouteForm(form: RouteForm, opts: ValidateRouteOptions = 
   }
   const prefix = checkStripPathPrefix(p.stripPathPrefix.trim());
   if (prefix) errors['proxy.stripPathPrefix'] = prefix;
+  for (const problem of pathUpstreamProblems(pathUpstreamsTo(p.pathUpstreams))) {
+    if (problem.key === null) {
+      errors.pathUpstreams = problem.message;
+      continue;
+    }
+    const row = p.pathUpstreams[problem.index];
+    let message = problem.message;
+    if (problem.key === 'path' && row.path.trim() === '') message = 'Enter the path, such as /app.';
+    if (problem.key === 'upstream_url' && row.upstreamAddr.trim() === '') message = 'Enter the address of the backend.';
+    errors[pathRowFieldOf(problem.index, problem.key)] = message;
+  }
   if (p.trustForwarded) {
     const proxies = validateTrustedProxies(p.trustedProxies);
     if (proxies) errors['proxy.trustedProxies'] = proxies;
@@ -726,9 +938,19 @@ export function validateRouteForm(form: RouteForm, opts: ValidateRouteOptions = 
 
 /** Errors in field order, for a summary list. */
 export function routeErrorList(errors: RouteErrors): { field: RouteField; label: string; message: string }[] {
-  return (Object.keys(ROUTE_FIELD_LABELS) as RouteField[])
-    .filter((field) => errors[field])
-    .map((field) => ({ field, label: ROUTE_FIELD_LABELS[field], message: errors[field] as string }));
+  const list: { field: RouteField; label: string; message: string }[] = [];
+  for (const field of Object.keys(ROUTE_FIELD_LABELS) as FixedRouteField[]) {
+    if (errors[field]) list.push({ field, label: ROUTE_FIELD_LABELS[field], message: errors[field] as string });
+    // The rows follow their section, in the order of the list and of the fields of a row.
+    if (field !== 'pathUpstreams') continue;
+    const rows = (Object.keys(errors) as RouteField[]).flatMap((key) => {
+      const match = PATH_ROW_FIELD.exec(key);
+      return match && errors[key] ? [{ field: key, index: Number(match[1]), rank: Object.keys(PATH_ROW_LABEL).indexOf(match[2]), part: match[2] as PathRowKey }] : [];
+    });
+    rows.sort((a, b) => a.index - b.index || a.rank - b.rank);
+    for (const row of rows) list.push({ field: row.field, label: `Backend ${row.index + 1}, ${PATH_ROW_LABEL[row.part]}`, message: errors[row.field] as string });
+  }
+  return list;
 }
 
 /** True when any advanced (proxy) field has an error, the section must open. */

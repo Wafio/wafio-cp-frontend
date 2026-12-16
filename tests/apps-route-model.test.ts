@@ -2,15 +2,20 @@
 // mirroring handlers/waf_agent.go, handlers/apps.go and domain/proxyconfig.go.
 import { describe, expect, test } from 'bun:test';
 import type { AgentRoute, App } from '../src/lib/api';
+import { pathUpstreamsErrorField } from '../src/lib/components/apps/route-errors';
 import {
+  PATH_UPSTREAMS_MAX,
+  PATH_UPSTREAM_MESSAGES,
   PROXY_DEFAULTS,
   STRIP_PREFIX_MESSAGE,
   TIMEOUT_UNLIMITED,
   agentRouteBodyFrom,
   appCreateBodyFrom,
   appUpdateBodyFrom,
+  checkPathUpstreamUrl,
   checkStripPathPrefix,
   cloneRouteForm,
+  emptyPathUpstream,
   emptyRouteForm,
   hasProxyErrors,
   headerRulesFrom,
@@ -18,6 +23,7 @@ import {
   listenLabel,
   needsAppUpdateAfterCreate,
   parseUpstream,
+  storedUpstream,
   proxyConfigFrom,
   proxyFormFrom,
   routeErrorList,
@@ -314,6 +320,146 @@ describe('path prefix', () => {
   test('a prefix of 256 characters is the longest', () => {
     expect(checkStripPathPrefix(`/${'a'.repeat(255)}`)).toBeNull();
     expect(checkStripPathPrefix(`/${'a'.repeat(256)}`)).toBe(STRIP_PREFIX_MESSAGE);
+  });
+});
+
+describe('paths with their own backend', () => {
+  const app = (proxy_config: Record<string, unknown>): App => ({ id: 'a', project_id: 'p', name: 'shop', upstream_url: 'http://127.0.0.1:3000', listen_port: 8080, proxy_config } as unknown as App);
+  const row = (over: Partial<ReturnType<typeof emptyPathUpstream>> = {}) => ({ ...emptyPathUpstream(), path: '/app', upstreamAddr: 'http://127.0.0.1:8080', ...over });
+  const base = () => {
+    const form = emptyRouteForm();
+    form.name = 'shop';
+    form.upstreamAddr = 'http://127.0.0.1:3000';
+    return form;
+  };
+
+  test('are none by default, and read from the saved settings', () => {
+    expect(emptyRouteForm().proxy.pathUpstreams).toEqual([]);
+    expect(proxyFormFrom(undefined).pathUpstreams).toEqual([]);
+    expect(proxyFormFrom({ path_upstreams: null }).pathUpstreams).toEqual([]);
+    const saved = {
+      path_upstreams: [
+        { path: '/app', upstream_url: 'http://127.0.0.1:8080' },
+        { path: '/api', upstream_url: 'unix:/run/api.sock', strip_path: true },
+        { path: '/blog', upstream_url: 'fcgi:unix:/run/php/blog.sock', fcgi_doc_root: '/srv/blog', fcgi_index: 'main.php', fcgi_keep_conn: true },
+        { path: '/old', upstream_url: 'fcgi://10.0.0.5:9000' },
+      ],
+    };
+    const rows = routeFormFromApp(app(saved)).proxy.pathUpstreams;
+    expect(rows).toEqual([
+      row({ path: '/app' }),
+      row({ path: '/api', upstreamAddr: 'unix:/run/api.sock', stripPath: true }),
+      row({ path: '/blog', upstreamType: 'fcgi', upstreamAddr: 'unix:/run/php/blog.sock', fcgiDocRoot: '/srv/blog', fcgiIndex: 'main.php', fcgiKeepConn: true }),
+      row({ path: '/old', upstreamType: 'fcgi', upstreamAddr: '10.0.0.5:9000' }),
+    ]);
+    // What was read is written back as it was, so a save without a change keeps the stored list.
+    expect(proxyConfigFrom(proxyFormFrom(saved)).path_upstreams).toEqual(saved.path_upstreams);
+  });
+
+  test('the key is sent only when there is a row, so a save without one leaves the settings as they were before the feature', () => {
+    const form = emptyRouteForm();
+    expect('path_upstreams' in proxyConfigFrom(form.proxy)).toBe(false);
+    form.proxy.pathUpstreams = [row()];
+    expect(proxyConfigFrom(form.proxy).path_upstreams).toEqual([{ path: '/app', upstream_url: 'http://127.0.0.1:8080' }]);
+    // Removing the last row sends no key: the save replaces the whole object.
+    form.proxy.pathUpstreams = [];
+    expect('path_upstreams' in proxyConfigFrom(form.proxy)).toBe(false);
+  });
+
+  test('is a key of the form, not an unknown one that is carried twice', () => {
+    expect(Object.keys(proxyFormFrom({ path_upstreams: [{ path: '/app', upstream_url: 'http://x:1' }], future_key: 1 }).extra)).toEqual(['future_key']);
+  });
+
+  test('a row writes the address as the stored form: FastCGI is fcgi://host:port or fcgi:unix:/socket', () => {
+    expect(storedUpstream({ upstreamType: 'http', upstreamAddr: ' http://127.0.0.1:8080 ' })).toBe('http://127.0.0.1:8080');
+    expect(storedUpstream({ upstreamType: 'fcgi', upstreamAddr: '127.0.0.1:9000' })).toBe('fcgi://127.0.0.1:9000');
+    expect(storedUpstream({ upstreamType: 'fcgi', upstreamAddr: 'unix:/run/php/blog.sock' })).toBe('fcgi:unix:/run/php/blog.sock');
+    expect(storedUpstream({ upstreamType: 'fcgi', upstreamAddr: 'fcgi://host:9000' })).toBe('fcgi://host:9000');
+    expect(storedUpstream({ upstreamType: 'fcgi', upstreamAddr: 'fcgi:unix:/run/a.sock' })).toBe('fcgi:unix:/run/a.sock');
+  });
+
+  test('the FastCGI settings are sent for a FastCGI row only, and defaults are left out', () => {
+    const form = emptyRouteForm();
+    form.proxy.pathUpstreams = [
+      row({ path: '/a', fcgiDocRoot: '/srv/a', fcgiIndex: 'x.php', fcgiKeepConn: true }),
+      row({ path: '/b', upstreamType: 'fcgi', upstreamAddr: 'unix:/run/b.sock', fcgiDocRoot: ' /srv/b ', fcgiIndex: ' ', stripPath: true }),
+    ];
+    expect(proxyConfigFrom(form.proxy).path_upstreams).toEqual([
+      { path: '/a', upstream_url: 'http://127.0.0.1:8080' },
+      { path: '/b', upstream_url: 'fcgi:unix:/run/b.sock', strip_path: true, fcgi_doc_root: '/srv/b' },
+    ]);
+  });
+
+  test('travel in the body of both writes, and clone with the form', () => {
+    const form = base();
+    form.proxy.pathUpstreams = [row({ stripPath: true })];
+    const entry = [{ path: '/app', upstream_url: 'http://127.0.0.1:8080', strip_path: true }];
+    expect(agentRouteBodyFrom(form).proxy_config?.path_upstreams).toEqual(entry);
+    expect(appUpdateBodyFrom(form).proxy_config?.path_upstreams).toEqual(entry);
+    const copy = cloneRouteForm(form);
+    copy.proxy.pathUpstreams[0].path = '/other';
+    expect(form.proxy.pathUpstreams[0].path).toBe('/app');
+  });
+
+  test('a new application with a row is created, then updated, because the create call cannot carry the list', () => {
+    const form = emptyRouteForm();
+    form.name = 'draft';
+    form.listenPort = null;
+    expect(needsAppUpdateAfterCreate(form)).toBe(false);
+    form.proxy.pathUpstreams = [row()];
+    expect(needsAppUpdateAfterCreate(form)).toBe(true);
+  });
+
+  test('a host is letters, digits, . - _ or an IPv6 address in brackets, and unix with a colon is a socket path to the agent', () => {
+    const verdict = (url: string) => checkPathUpstreamUrl(url);
+    for (const url of ['http://unix', 'http://unix/', 'http://my_host-1:80', 'http://[2001:db8::1]:80', 'fcgi://[::ffff:127.0.0.1]:9000']) expect({ url, got: verdict(url) }).toEqual({ url, got: null });
+    for (const url of ['http://UNIX:8080', 'https://unix:8080', 'fcgi://unix:9000', 'http://[127.0.0.1]:3000', 'http://{x}:80', 'http://a|b', 'http://50%off', 'http://[::1%25eth0]:80']) {
+      expect({ url, got: verdict(url) }).toEqual({ url, got: PATH_UPSTREAM_MESSAGES.url });
+    }
+    // The host is judged before the port.
+    expect(verdict('http://a|b:99999')).toBe(PATH_UPSTREAM_MESSAGES.url);
+  });
+
+  test('a list with valid rows is valid, 32 rows are the most', () => {
+    const form = base();
+    form.proxy.pathUpstreams = [row(), row({ path: '/api', upstreamAddr: 'unix:/run/api.sock' }), row({ path: '/blog', upstreamType: 'fcgi', upstreamAddr: 'unix:/run/php/blog.sock', fcgiDocRoot: '/srv/blog' })];
+    expect(validateRouteForm(form)).toEqual({});
+    form.proxy.pathUpstreams = Array.from({ length: PATH_UPSTREAMS_MAX }, (_, i) => row({ path: `/p${i}` }));
+    expect(validateRouteForm(form)).toEqual({});
+    form.proxy.pathUpstreams.push(row({ path: '/more' }));
+    expect(validateRouteForm(form)).toEqual({ pathUpstreams: PATH_UPSTREAM_MESSAGES.max });
+  });
+
+  test('a refused row is refused under its own field, in order, and the summary lists it', () => {
+    const form = base();
+    form.proxy.pathUpstreams = [row(), row({ path: '' }), row({ path: '/app' }), row({ path: '/ws', upstreamAddr: 'ws://127.0.0.1:8080' }), row({ path: '/c', upstreamAddr: '' }), row({ path: '/f', upstreamType: 'fcgi', upstreamAddr: 'unix:/run/f.sock', fcgiDocRoot: 'srv', fcgiIndex: '/x' })];
+    const errors = validateRouteForm(form);
+    expect(errors).toEqual({
+      'pathUpstreams.1.path': 'Enter the path, such as /app.',
+      'pathUpstreams.2.path': PATH_UPSTREAM_MESSAGES.once,
+      'pathUpstreams.3.upstreamAddr': PATH_UPSTREAM_MESSAGES.websocket,
+      'pathUpstreams.4.upstreamAddr': 'Enter the address of the backend.',
+      'pathUpstreams.5.fcgiDocRoot': PATH_UPSTREAM_MESSAGES.docRoot,
+    });
+    expect(hasProxyErrors(errors)).toBe(false);
+    expect(routeErrorList(errors).map((e) => [e.field, e.label])).toEqual([
+      ['pathUpstreams.1.path', 'Backend 2, path'],
+      ['pathUpstreams.2.path', 'Backend 3, path'],
+      ['pathUpstreams.3.upstreamAddr', 'Backend 4, address'],
+      ['pathUpstreams.4.upstreamAddr', 'Backend 5, address'],
+      ['pathUpstreams.5.fcgiDocRoot', 'Backend 6, document root'],
+    ]);
+  });
+
+  test('the answer of the server is shown at the field of its row', () => {
+    expect(pathUpstreamsErrorField('path_upstreams[1].upstream_url: Write http:// or https:// for a WebSocket backend. The upgrade works on it.')).toEqual({
+      field: 'pathUpstreams.1.upstreamAddr',
+      message: PATH_UPSTREAM_MESSAGES.websocket,
+    });
+    expect(pathUpstreamsErrorField('path_upstreams[0].fcgi_index: x')).toEqual({ field: 'pathUpstreams.0.fcgiIndex', message: 'x' });
+    expect(pathUpstreamsErrorField('path_upstreams: Up to 32 paths.')).toEqual({ field: 'pathUpstreams', message: 'Up to 32 paths.' });
+    expect(pathUpstreamsErrorField('trusted_proxies[0]: x')).toBeNull();
+    expect(pathUpstreamsErrorField(null)).toBeNull();
   });
 });
 
