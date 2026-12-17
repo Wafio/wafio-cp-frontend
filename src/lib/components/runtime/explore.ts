@@ -12,8 +12,6 @@ import type { EnforcementLogEntry, TraceEvent } from '#lib/api.js';
 import { normalizeSeverity, severityRank } from '../../tone';
 import { tacticForEvent } from './mitre';
 
-// ── Keys ─────────────────────────────────────────────────────────────────
-
 /**
  * Stable identity of a trace event: the agent's event_id when present (an
  * outcome update of the same event gets its own key), otherwise time,
@@ -61,8 +59,6 @@ export function mergeNewest<T>(incoming: readonly T[], existing: readonly T[], k
   return dedupeByKey([...incoming, ...existing], keyOf).slice(0, Math.max(0, cap));
 }
 
-// ── Server window ────────────────────────────────────────────────────────
-
 export const WINDOW_INITIAL = 200;
 export const WINDOW_STEP = 200;
 /** Server cap on ?limit= for trace events and the enforcement log. */
@@ -80,8 +76,6 @@ export function nextWindow(current: number, needed: number): number {
   while (next < needed && next < WINDOW_CAP) next += WINDOW_STEP;
   return Math.min(next, WINDOW_CAP);
 }
-
-// ── Minimum severity ─────────────────────────────────────────────────────
 
 export const MIN_SEVERITY_OPTIONS = [
   { value: '', label: 'All severities' },
@@ -102,8 +96,6 @@ export function meetsMinSeverity(event: Pick<TraceEvent, 'severity_name' | 'seve
   const rank = severityRank(event.severity_name || event.severity);
   return rank >= severityRank(min);
 }
-
-// ── Facets and filters ───────────────────────────────────────────────────
 
 export type TraceFacet = 'severity' | 'category' | 'event' | 'process' | 'tactic' | 'action' | 'container';
 export type EnforcementFacet = 'policy' | 'action' | 'mode' | 'result';

@@ -91,7 +91,6 @@
     }
   })();
 
-  // ── Data ────────────────────────────────────────────────────────────────
   const seed = untrack(() => (initial ? normalizeMaintenanceState(initial) : null));
   let loaded = $state<MaintenanceState | null>(seed);
   let loading = $state(!seed);
@@ -155,7 +154,6 @@
     return () => clearInterval(timer);
   });
 
-  // ── Form state ──────────────────────────────────────────────────────────
   let attempted = $state(false);
   // Turning on was tried: the checks of a switch that goes on (a stored end time in the past) are shown too.
   let enableTried = $state(false);
@@ -228,7 +226,6 @@
     touch('allow_ips');
   }
 
-  // ── Saving ──────────────────────────────────────────────────────────────
   /** Sends `next`; returns the answer, or null after showing why it failed. */
   async function send(next: Maintenance, owner: 'form' | 'stored'): Promise<MaintenanceState | null> {
     busy = true;
@@ -323,7 +320,6 @@
     saveError = '';
   }
 
-  // ── Preview ─────────────────────────────────────────────────────────────
   // A phone-sized screen starts with the phone preview: the desktop page would be shrunk to a third there.
   let device = $state<'desktop' | 'phone'>(typeof window !== 'undefined' && window.innerWidth <= 760 ? 'phone' : 'desktop');
   let previewSrc = $state('');

@@ -26,8 +26,6 @@ export function overviewBucketSeconds(minutes: number): number {
   return Math.max(Math.ceil(minutes * 60 / 24), 60);
 }
 
-// ── Needs attention ─────────────────────────────────────────────────────
-
 export type AttentionKind = 'incident' | 'heartbeat' | 'configuration' | 'certificate' | 'other';
 
 export interface AttentionItem {
@@ -338,8 +336,6 @@ export function mergeEvidenceActions(pages: OverviewEvidenceAction[][]): Overvie
   return out;
 }
 
-// ── Get started ──────────────────────────────────────────────────
-
 export interface SetupState {
   hosts: number | null;
   credentials: number | null;
@@ -469,8 +465,6 @@ export function installCommand(credentialName: string, kind: 'waf' | 'host' = 'w
   }
   return lines.join('\n');
 }
-
-// ── Top-N filters ────────────────────────────────────────────────
 
 export type DecisionFilterKind = 'ip' | 'category' | 'country' | 'action';
 

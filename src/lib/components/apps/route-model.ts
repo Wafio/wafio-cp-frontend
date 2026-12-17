@@ -179,7 +179,7 @@ export function cloneRouteForm(form: RouteForm): RouteForm {
   };
 }
 
-// ── Wire → form ─────────────────────────────────────────────────────────────
+// Wire → form
 
 /** Splits a stored upstream (`fcgi:unix:/run/php.sock`) into type and address. */
 export function parseUpstream(raw: string | null | undefined): { type: UpstreamType; addr: string } {
@@ -321,7 +321,7 @@ export function routeFormFromApp(app: App, route?: AgentRoute | null): RouteForm
   };
 }
 
-// ── Form → wire ─────────────────────────────────────────────────────────────
+// Form → wire
 
 /** Editable rules → `{add, remove}`; blank rows are skipped. */
 export function headerRulesTo(rules: readonly HeaderRule[]): { add: Record<string, string>; remove: string[] } {
@@ -563,8 +563,6 @@ export function needsAppUpdateAfterCreate(form: RouteForm): boolean {
     JSON.stringify(proxyConfigFrom(form.proxy)) !== JSON.stringify(defaults)
   );
 }
-
-// ── Validation ──────────────────────────────────────────────────────────────
 
 /** The keys of a row of the paths list that have a field of their own. */
 export type PathRowKey = 'path' | 'upstreamAddr' | 'fcgiDocRoot' | 'fcgiIndex';

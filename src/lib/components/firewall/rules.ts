@@ -11,8 +11,6 @@
 import type { EBPFAllowlistEntry, EBPFIPListEntry, EBPFPortPolicy, EBPFPortScope } from '#lib/api.js';
 import { ipToBytes, ipVersion, parseCIDR, parseList } from '#lib/validation.js';
 
-// ── Rule types ─────────────────────────────────────────────────────────────
-
 export type AccessRuleType = 'block' | 'allow' | 'egress' | 'geo' | 'port';
 
 export interface AccessRuleTypeInfo {
@@ -135,7 +133,7 @@ export function egressAllows(rules: readonly EBPFPortPolicy[] | null | undefined
   return (rules ?? []).filter((rule) => rule.action === 'allow' && (rule.direction === 'egress' || rule.direction === 'both') && !isExpired(rule.expires_at, now));
 }
 
-// ── Dataplane lookup (mirrors shared/hostpolicy/firewall_validation.go) ──
+// Dataplane lookup (mirrors shared/hostpolicy/firewall_validation.go)
 
 /** The SSH port guarded when the host agent reported no sshd listener. */
 export const DEFAULT_SSH_PORT = 22;
@@ -359,8 +357,6 @@ export function countByType(rules: readonly AccessRule[]): Record<AccessRuleType
   return counts;
 }
 
-// ── Addresses ──────────────────────────────────────────────────────────────
-
 /** Most addresses one entry may expand to (handlers validateIPEntry). */
 export const MAX_ENTRY_ADDRESSES = 100_000;
 
@@ -437,8 +433,6 @@ export function parseAddressList(text: string): AddressListResult {
   return result;
 }
 
-// ── Countries ──────────────────────────────────────────────────────────────
-
 let regionNames: Intl.DisplayNames | null | undefined;
 
 function regions(): Intl.DisplayNames | null {
@@ -488,8 +482,6 @@ export function parseCountryCodes(text: string): CountryListResult {
   return result;
 }
 
-// ── Ports ──────────────────────────────────────────────────────────────────
-
 /** Port rules are added one request per port; keep a bulk add reviewable. */
 export const MAX_PORTS_PER_ADD = 20;
 
@@ -517,8 +509,6 @@ export function parsePortInput(text: string, max = MAX_PORTS_PER_ADD): PortListR
   else if (ports.length > max) error = `Add at most ${max} ports at a time.`;
   return { ports, invalid, error };
 }
-
-// ── Allowlist port scopes ─────────────────
 
 /** Most scope items one allowlist entry may carry after normalising (ALLOWLIST_PORTS_TOO_MANY). */
 export const MAX_ALLOW_PORT_SCOPES = 8;
@@ -659,8 +649,6 @@ export function allowAddProblem(addresses: readonly string[], ports: readonly EB
   return null;
 }
 
-// ── TTL ────────────────────────────────────────────────────────────────────
-
 export type TtlKey = '15m' | '1h' | '24h' | 'permanent' | 'custom';
 
 export interface TtlOption {
@@ -714,8 +702,6 @@ export function describeTtl(ms: number | undefined): string {
   if (ms % UNIT_MS.hours === 0) return `${ms / UNIT_MS.hours}h`;
   return `${Math.round(ms / UNIT_MS.minutes)}m`;
 }
-
-// ── Add requests ───────────────────────────────────────────────────────────
 
 export type AccessRuleAdd =
   | { type: 'block' | 'egress'; addresses: string[]; ttlMs?: number }

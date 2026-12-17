@@ -44,8 +44,6 @@ const TRANSFORMS = new Set(ALL_TRANSFORMS);
 type Mode = (typeof MODES)[number];
 type Action = (typeof ACTIONS)[number];
 
-// ── Export ──────────────────────────────────────────────────────────────────
-
 export interface ExportedRule {
   name: string;
   description: string;
@@ -100,7 +98,7 @@ export function exportFileName(appName: string | undefined): string {
   return `custom-rules-${slug || 'app'}.json`;
 }
 
-// ── Import: validation ──────────────────────────────────────────────────────
+// Import: validation
 
 export type ImportCheck = { body: CreateCustomRuleBody; error?: undefined } | { body?: undefined; error: string };
 
@@ -244,7 +242,7 @@ export function checkImportEntry(raw: unknown): ImportCheck {
   return { body: body as unknown as CreateCustomRuleBody };
 }
 
-// ── Import: preview rows ────────────────────────────────────────────────────
+// Import: preview rows
 
 export interface ImportRow {
   /** Position in the file (0-based); the selection key. */

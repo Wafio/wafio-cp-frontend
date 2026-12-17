@@ -64,7 +64,6 @@
   const projectId = $derived(page.params.id ?? '');
   const canConfigure = $derived(project.canConfigure);
 
-  // ── Fleet ──────────────────────────────────────────────────────────────
   let hosts = $state.raw<FleetHost[]>([]);
   let loaded = $state(false);
   let error = $state<string | null>(null);
@@ -90,7 +89,7 @@
     selected = pruneSelection(selected, res.hosts);
   }
 
-  // ── Dialogs and flows (pause the refresh while one is open) ───────────
+  // Dialogs and flows (pause the refresh while one is open)
   let createOpen = $state(false);
   let connect = $state<{ id: string; name: string; key: string; enrollExpiresAt?: string | null } | null>(null);
   let labelsOpen = $state(false);
@@ -110,7 +109,7 @@
     if (!flowOpen) createPoller((signal) => loadAll(signal), 30_000);
   });
 
-  // ── Filters (URL) ──────────────────────────────────────────────────────
+  // Filters (URL)
   const filters = $derived(readFleetFilters(page.url.searchParams));
   const visible = $derived(applyFleetFilters(hosts, filters));
   const facets = $derived(labelFacets(hosts));
@@ -136,10 +135,8 @@
     { label: 'Outdated agents', value: counts.outdated, detail: controlPlaneVersion ? `control plane ${controlPlaneVersion}` : undefined, hint: 'Hosts with an agent older than the control plane' },
   ]);
 
-  // ── Selection ──────────────────────────────────────────────────────────
   const selectedHosts = $derived(hosts.filter((h) => selected.includes(h.id)));
 
-  // ── Table ──────────────────────────────────────────────────────────────
   const STATUS_TEXT: Record<Host['status'], string> = { online: 'Online', pending: 'Pending', offline: 'Offline', revoked: 'Revoked' };
 
   const columns: DataTableColumn<FleetHost>[] = [
@@ -157,7 +154,6 @@
   const triageHref = (id: string) => `${base}/projects/${projectId}/host/trace?host=${encodeURIComponent(id)}&tab=triage`;
   const wafHref = (agentId: string) => `${base}/projects/${projectId}/waf/${agentId}`;
 
-  // ── Register a host ────────────────────────────────────────────────────
   let newName = $state('');
   let newLabels = $state('');
   let createBusy = $state(false);

@@ -180,8 +180,6 @@ export function flatNavItems(sections: readonly ProjectNavSection[] = PROJECT_NA
   return sections.flatMap((section) => section.items.flatMap((item) => [item, ...(item.children ?? [])]));
 }
 
-// ── Paths ─────────────────────────────────────────────────────────────────
-
 /** `pathname` without the SvelteKit base and without a trailing slash ('/' stays). */
 export function appPath(pathname: string, base = ''): string {
   let path = pathname;
@@ -230,8 +228,6 @@ export function activeNavItem(rel: string, sections: readonly ProjectNavSection[
   }
   return null;
 }
-
-// ── Detail levels ─────────────────────────────────────────────────────────
 
 export interface DetailCrumb {
   /** Generic label until the page names the entity ("Host", "Application"). */
@@ -297,8 +293,6 @@ export function projectBreadcrumbs(opts: {
   return crumbs;
 }
 
-// ── Document titles ───────────────────────────────────────────────────────
-
 export const APP_NAME = 'WAFio';
 const SEP = ' | ';
 
@@ -351,8 +345,6 @@ export function documentTitle(opts: {
   const hit = GLOBAL_TITLES.find(([prefix]) => path === prefix || path.startsWith(`${prefix}/`));
   return hit ? [hit[1], APP_NAME].join(SEP) : ['Page not found', APP_NAME].join(SEP);
 }
-
-// ── Access gating ─────────────────────────────────────────────────────────
 
 /** App paths reachable without a session. Everything else sends a signed-out visitor to /login?next=. */
 const PUBLIC_PREFIXES = ['/login', '/forgot-password', '/reset-password', '/register', '/invite'];

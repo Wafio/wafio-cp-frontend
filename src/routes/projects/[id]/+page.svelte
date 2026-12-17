@@ -75,7 +75,7 @@
 
   const project = getProjectContext();
 
-  // ── URL state: one range and one host scope for every widget ─────
+  // URL state: one range and one host scope for every widget
   const projectId = $derived(page.params.id ?? '');
   const root = $derived(`${base}/projects/${projectId}`);
   const range = $derived(parseTimeRange(page.url.searchParams.get('range')));
@@ -104,7 +104,6 @@
     return `${url.pathname}${url.search}#get-started`;
   });
 
-  // ── Overview snapshot ─────────────────────────────────────────────────
   let overviewLoading = $state(false);
   let overviewLoaded = $state(false);
   let overviewError = $state('');
@@ -175,7 +174,7 @@
     if (!setupDoneProjects.has(pid)) void loadSetup(pid);
   }
 
-  // ── HTTP method split (GET …/dashboard/stats/by-method) ────────────
+  // HTTP method split (GET …/dashboard/stats/by-method)
   // Project-wide: the endpoint has no host filter, so the panel says so.
   let httpMethods = $state<{ key: string; count: number }[] | null>(null);
   let httpMethodsError = $state('');
@@ -206,7 +205,7 @@
     return `${appPath(base, projectId, target.appId)}${appTabSearch(search, 'decisions')}`;
   }
 
-  // ── Needs attention (all evidence pages + unresolved incidents) ────────
+  // Needs attention (all evidence pages + unresolved incidents)
   const EVIDENCE_PAGE_CAP = 15;
   const INCIDENT_PAGE_CAP = 5;
   let attentionLoading = $state(false);
@@ -270,7 +269,6 @@
     evidence ? groupAttention({ evidence, incidents, projectRoot: root, hostNames }) : [],
   );
 
-  // ── Get started checklist ─────────────────────────────────────
   let setup = $state<SetupState | null>(null);
   let setupLoading = $state(false);
   let installKind = $state<'waf' | 'host'>('waf');
@@ -335,7 +333,6 @@
     }
   }
 
-  // ── Loading lifecycle ─────────────────────────────────────────────────
   $effect(() => {
     void projectId;
     untrack(() => {
@@ -384,7 +381,6 @@
     void loadAttention();
   }
 
-  // ── Derived display values ────────────────────────────────────────────
   const scopedAgents = $derived(scopedWAFAgents(wafAgents, hostFilter));
   const scopedHosts = $derived(hostFilter ? hosts.filter((h) => h.id === hostFilter) : hosts);
   const hostScopeLabel = $derived(hostFilter ? `Host ${hostNames[hostFilter] ?? hostFilter.slice(0, 8)}` : 'All hosts');
@@ -451,7 +447,7 @@
     return value ? formatRelative(value, nowTs) : 'never';
   }
 
-  // ── Decision explorer drawer (top-N and KPI filters) ──────────────────
+  // Decision explorer drawer (top-N and KPI filters)
   const SCAN_PAGE = 200;
   const SCAN_PAGES_PER_STEP = 5;
   let drawerFilter = $state<DecisionFilter | null>(null);

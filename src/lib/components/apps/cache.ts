@@ -53,7 +53,7 @@ const SPACES = /^[\s\u0085]+|[\s\u0085]+$/g;
 const trimSpace = (value: string): string => value.replace(SPACES, '');
 const lowerAscii = (value: string): string => value.replace(/[A-Z]/g, (c) => c.toLowerCase());
 
-// ── Checks (domain.Cache.Normalize and domain.NormalizePurge) ──────────────
+// Checks (domain.Cache.Normalize and domain.NormalizePurge)
 
 export type CacheRuleField = `rules[${number}].${'prefix' | 'action' | 'ttl_s'}`;
 export type CacheField = 'default_ttl_s' | 'stale_if_error_s' | 'disk_bytes' | 'memory_bytes' | 'max_object_bytes' | 'session_cookies' | 'rules' | CacheRuleField;
@@ -272,8 +272,6 @@ function splitAuthority(authority: string): { host: string; port: string } | nul
   return { host, port };
 }
 
-// ── Form ───────────────────────────────────────────────────────────────────
-
 export interface CacheRuleForm {
   prefix: string;
   action: 'cache' | 'bypass';
@@ -364,7 +362,7 @@ export function sameCookieNames(stored: AppCache, text: string): boolean {
   return next !== undefined && canonical(next) === canonical(stored);
 }
 
-// ── Confirm: what a save asks first ────────────────────────────────────────
+// Confirm: what a save asks first
 
 export type CacheConfirm = { kind: 'disable-cache' } | { kind: 'shrink-cache'; bytes: number } | { kind: 'cache-signed-in'; prefix: string };
 
@@ -431,7 +429,7 @@ export function cacheConfirmText(step: CacheConfirm): ConfirmText {
 export const purgeAppConfirmTitle = (app: string): string => `Remove every stored copy of ${app || 'this application'}?`;
 export const PURGE_APP_CONFIRM_BODY = 'The next requests go to your application until the cache fills again.';
 
-// ── Texts of the section ───────────────────────────────────────────────────
+// Texts of the section
 
 export const CACHE_LEAD = 'Pages and files that are the same for every visitor are kept for a while and sent at once, without waiting for your application.';
 export const CACHE_SWITCH_HINT =
@@ -524,8 +522,6 @@ export function purgeView(row: AppCachePurge, agent: { name: string; online: boo
   }
   return { ...view, state: `Removing. ${name} confirms within a few seconds.`, tone: 'info' };
 }
-
-// ── Numbers in words ───────────────────────────────────────────────────────
 
 /** How many of every 10 requests the cache answered; "fewer than 1" below a tenth, never 10 unless all were. */
 function ofTen(hits: number, requests: number): string {

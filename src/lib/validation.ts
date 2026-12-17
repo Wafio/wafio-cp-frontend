@@ -7,7 +7,7 @@
  * returned message next to its own field.
  */
 
-// ── Names (hosts, agents, label values) ────────────────────────────────────
+// Names (hosts, agents, label values)
 
 // Control characters (C0, DEL, C1), format characters (zero-width, bidi
 // controls, BOM) and line/paragraph separators: the server's
@@ -20,7 +20,7 @@ export function hasUnsafeChars(value: string): boolean {
   return UNSAFE_TEXT.test(value);
 }
 
-// ── IP addresses and CIDR ranges ───────────────────────────────────────────
+// IP addresses and CIDR ranges
 
 const IPV4_OCTET = /^(?:0|[1-9]\d{0,2})$/;
 
@@ -170,8 +170,6 @@ export function isIPOrCIDR(value: string, opts: { strict?: boolean } = {}): bool
   return isIP(value) || isCIDR(value, opts);
 }
 
-// ── Lists ──────────────────────────────────────────────────────────────────
-
 export interface ParseListOptions {
   /** Separators between entries. Default: newlines and commas. */
   separators?: RegExp;
@@ -218,8 +216,6 @@ export function parseList(text: string | readonly string[] | null | undefined, o
   return out;
 }
 
-// ── WAF key fields ─────────────────────────────────────────────────────────
-
 /** Request attributes the block policy and L7 flood limiter can key on. */
 export const KEY_FIELDS = ['remote_addr', 'user_agent', 'host', 'request_id'] as const;
 export type KeyField = (typeof KEY_FIELDS)[number] | `header:${string}`;
@@ -235,8 +231,6 @@ export function isKeyField(value: string): value is KeyField {
   if ((KEY_FIELDS as readonly string[]).includes(value)) return true;
   return value.startsWith('header:') && isHeaderName(value.slice('header:'.length));
 }
-
-// ── Byte sizes ─────────────────────────────────────────────────────────────
 
 const BYTE_UNITS: Record<string, number> = {
   '': 1, b: 1,
@@ -262,8 +256,6 @@ export function parseByteSize(value: string | number | null | undefined): number
   if (!Number.isFinite(bytes) || !Number.isInteger(bytes) || !Number.isSafeInteger(bytes)) return null;
   return bytes;
 }
-
-// ── Keys and URLs ──────────────────────────────────────────────────────────
 
 const HEX64 = /^[0-9a-fA-F]{64}$/;
 

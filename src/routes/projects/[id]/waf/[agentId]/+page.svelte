@@ -155,7 +155,6 @@
   );
   const overBudget = $derived(latencyOverBudget(agent?.analyze_latency_p99_us));
 
-  // ── Applications table ──────────────────────────────────────────────────
   const columns: DataTableColumn<AgentRoute>[] = [
     { key: 'name', label: 'Application', rowHeader: true },
     { key: 'mode', label: 'Protection mode', nowrap: true },
@@ -168,7 +167,6 @@
     return parsed.type === 'fcgi' ? `FastCGI ${parsed.addr}` : parsed.addr;
   }
 
-  // ── Add application ─────────────────────────────────────────────────────
   let addOpen = $state(false);
   let addDirty = $state(false);
   let addInitial = $state<RouteForm>(emptyRouteForm());
@@ -201,7 +199,7 @@
     return null;
   }
 
-  // ── Unassign (simple confirmation) ─────────────────────────────────────
+  // Unassign (simple confirmation)
   let unassign = $state<AgentRoute | null>(null);
   let unassigning = $state(false);
 

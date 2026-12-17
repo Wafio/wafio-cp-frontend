@@ -152,7 +152,6 @@
     if (hosts) fleet = hosts;
   });
 
-  // ── Derived request ─────────────────────────────────────────────────
   const removeBuilt = $derived.by((): { request: FirewallRemove | null; problem: string | null } => {
     if (removeType === 'port') {
       const parsed = parsePortInput(removePorts);

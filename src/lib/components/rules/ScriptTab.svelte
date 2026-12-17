@@ -52,7 +52,7 @@
   let syntaxValidationResult: { ok: boolean; message: string } | null = $state(null);
   let pendingTemplate = $state<{ label: string; code: string } | null>(null);
 
-  // ── Reference data (keep in sync with the uddin-lang module builtins) ──
+  // Reference data (keep in sync with the uddin-lang module builtins)
   // Request context variables injected by the engine (internal/engine/custom_rules.go).
   const VARIABLES: { name: string; type: string; desc: string; example?: string }[] = [
     { name: 'path', type: 'string', desc: 'Normalized request path', example: '/api/login' },
@@ -229,7 +229,6 @@
     },
   ];
 
-  // ── CodeMirror ──
   let cmContainer: HTMLElement | null = $state(null);
   let cmEditor: EditorView | null = null;
   let initToken = 0;

@@ -125,7 +125,6 @@
   const project = getProjectContext();
   const scope = createHostScope();
 
-  // ── URL state ────────────────────────────────────────────────────────
   const projectId = $derived(page.params.id ?? '');
   const hostId = $derived(page.url.searchParams.get('host') ?? '');
   const urlState = $derived(readFirewallUrl(page.url.searchParams));
@@ -156,7 +155,7 @@
     replaceSearch(text ? `?${text}` : '');
   }
 
-  // ── Per-host state (cleared by resetHostState on every host change) ──
+  // Per-host state (cleared by resetHostState on every host change)
   let host = $state<Host | null>(null);
   let hostError = $state<ApiError | null>(null);
   let initializing = $state(false);
@@ -307,7 +306,7 @@
     });
   });
 
-  // ── Loaders: capture the epoch before the await, drop stale answers ──
+  // Loaders: capture the epoch before the await, drop stale answers
   const ids = () => [scope.projectId, scope.agentId, scope.hostId] as const;
 
   function isValidMetrics(value: unknown): value is EBPFMetrics {
@@ -554,7 +553,7 @@
     if (bwRes.data) bandwidth = bwRes.data.entries ?? [];
   }
 
-  // ── Streams and pollers (bound to effects: they stop with the page) ──
+  // Streams and pollers (bound to effects: they stop with the page)
   const agentReady = $derived(scope.agentStatus === 'ready' && !initializing);
   const streamWanted = $derived(agentReady && live && !scope.hidden && status?.running === true && status?.agent_online === true);
 
@@ -631,7 +630,7 @@
     createPoller((signal) => loadLive(epoch, signal), 15_000);
   });
 
-  // ── Unsaved settings: ask before leaving the page or switching host ──
+  // Unsaved settings: ask before leaving the page or switching host
   beforeNavigate((navigation) => {
     if (!settingsDirty.isDirty || navigation.type === 'leave') return;
     const to = navigation.to?.url;
@@ -649,7 +648,6 @@
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   });
 
-  // ── Derived views ─────────────────────────────────────────────────────
   const accessRules = $derived<AccessRule[]>(buildAccessRules({ blocklist, allowlist, sshPorts, egress: egressList, geo, geoMode: geoPolicy.mode, geoAllowed: geoPolicy.allowed, ports: portRules }));
   const portAllowHits = $derived(portRules.filter((rule) => rule.action === 'allow').reduce((sum, rule) => sum + (rule.hit_count ?? 0), 0));
   const settingsErrors = $derived(draft ? validateSettings(draft) : {});
@@ -689,7 +687,6 @@
     return lines;
   }
 
-  // ── Settings save ─────────────────────────────────────────────────────
   async function requestSave() {
     if (!draft || !canConfigure || saving) return;
     if (Object.keys(settingsErrors).length) return;
@@ -771,7 +768,7 @@
     saveError = null;
   }
 
-  // ── Monitor-only → enforce from the status banner ─────────────────────
+  // Monitor-only → enforce from the status banner
   async function requestEnforce() {
     if (!canConfigure || enforceBusy) return;
     if (settingsDirty.isDirty) {
@@ -846,7 +843,7 @@
     else selectTab('overview');
   }
 
-  // ── Geo policy (block / allow mode) ───────────────────────────────────
+  // Geo policy (block / allow mode)
   /** Sends a geo policy change; errors land in geoError, warnings in saveWarnings. */
   async function applyGeo(body: EBPFGeoPolicyUpdate): Promise<boolean> {
     if (!canConfigure) return false;
@@ -889,7 +886,6 @@
     };
   }
 
-  // ── Access rules ──────────────────────────────────────────────────────
   function openAdd(type: AccessRuleType, text = '') {
     addType = type;
     addText = text;

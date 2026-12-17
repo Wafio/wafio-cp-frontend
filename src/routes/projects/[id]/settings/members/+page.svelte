@@ -46,7 +46,7 @@
     { value: 'owner', label: 'Owner', hint: 'Also deletes resources and manages members and invitations.', effect: 'Owners can also delete resources and manage members and invitations.' },
   ];
 
-  // ── Members (server paging) ──
+  // Members (server paging)
   let members: ProjectMember[] = $state([]);
   let membersTotal = $state(0);
   let membersOffset = $state(0);
@@ -54,7 +54,7 @@
   let membersLoading = $state(true);
   let membersError = $state('');
 
-  // ── Pending invitations (owners only; 20 per page) ──
+  // Pending invitations (owners only; 20 per page)
   const INVITE_PAGE = 20;
   let invites: ProjectInvite[] = $state([]);
   let invitesTotal = $state(0);
@@ -128,7 +128,6 @@
     if (canManage) untrack(() => void loadInvites());
   });
 
-  // ── Invite ──
   let showInvite = $state(false);
   let inviteEmail = $state('');
   let inviteRole = $state('member');
@@ -200,7 +199,7 @@
     }
   }
 
-  // ── Role change (simple confirmation) ──
+  // Role change (simple confirmation)
   let roleChange = $state<{ member: ProjectMember; nextRole: string } | null>(null);
   let changingRole = $state(false);
 
@@ -231,7 +230,7 @@
     await loadMembers();
   }
 
-  // ── Remove member / revoke invitation (simple confirmation) ──
+  // Remove member / revoke invitation (simple confirmation)
   let removeTarget = $state<ProjectMember | null>(null);
   let removing = $state(false);
   let revokeTarget = $state<ProjectInvite | null>(null);

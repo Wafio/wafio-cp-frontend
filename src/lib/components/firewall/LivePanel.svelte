@@ -72,7 +72,6 @@
     }
   });
 
-  // ── Events ────────────────────────────────────────────────────────────
   let eventQuery = $state('');
   const ACTION_FILTERS = [
     { value: '', label: 'All actions' },
@@ -105,7 +104,6 @@
     { key: 'tcp_flags', label: 'TCP flags' },
   ];
 
-  // ── Connections ───────────────────────────────────────────────────────
   let connQuery = $state('');
   const connRows = $derived(
     connections.filter((conn) => {
@@ -124,7 +122,6 @@
     { key: 'last_seen', label: 'Last seen', sortable: true, firstSortDir: 'desc', sortValue: (row) => Date.parse(row.last_seen), nowrap: true },
   ];
 
-  // ── Bandwidth ─────────────────────────────────────────────────────────
   let bwQuery = $state('');
   const bwRows = $derived(bandwidth.filter((row) => !bwQuery.trim() || row.ip.includes(bwQuery.trim())));
   const bwColumns: DataTableColumn<EBPFBandwidthEntry>[] = [

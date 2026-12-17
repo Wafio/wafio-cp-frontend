@@ -101,7 +101,7 @@
   const canConfigure = $derived(project.canConfigure);
   const canDelete = $derived(project.canDelete);
 
-  // ── Per-host state (cleared by the scope on every host change) ─────────
+  // Per-host state (cleared by the scope on every host change)
   let host = $state<Host | null>(null);
   let hostError = $state<ApiError | null>(null);
   let agents = $state<FleetAgent[]>([]);
@@ -210,7 +210,7 @@
     void init();
   }
 
-  // ── Tabs (URL) ─────────────────────────────────────────────────────────
+  // Tabs (URL)
   type HostTab = 'overview' | 'agents';
   const hostAgentReady = $derived(scope.agentStatus === 'ready');
   const noHostAgentReason = $derived(
@@ -251,7 +251,7 @@
   const runtimeHref = $derived(`${base}/projects/${projectId}/host/trace?host=${encodeURIComponent(hostId)}`);
   const agentsTabHref = $derived(`${page.url.pathname}?tab=agents`);
 
-  // ── Overview: live host inventory ──────────────────────────────────────
+  // Overview: live host inventory
   const hostInfoWanted = $derived(activeTab === 'overview' && hostAgentReady && !scope.hidden && host !== null && host.status !== 'revoked');
   $effect(() => {
     if (!hostInfoWanted) {
@@ -323,7 +323,6 @@
     ['Agent version', 'agent_version'],
   ];
 
-  // ── Firewall summary ───────────────────────────────────────────────────
   $effect(() => {
     if (activeTab !== 'overview' || !hostAgentReady) return;
     const epoch = untrack(() => scope.epoch);
@@ -395,7 +394,6 @@
     ];
   });
 
-  // ── Runtime summary ────────────────────────────────────────────────────
   const RT_MAX_EVENTS = 25;
 
   // A REST snapshot every time Overview opens; the stream restarts with it.
@@ -495,7 +493,6 @@
     { key: 'detail', label: 'Detail' },
   ];
 
-  // ── Agents ─────────────────────────────────────────────────────────────
   const agentColumns: DataTableColumn<FleetAgent>[] = [
     { key: 'name', label: 'Agent', sortable: true, rowHeader: true },
     { key: 'kind', label: 'Kind', sortable: true },
@@ -506,7 +503,7 @@
   ];
   const kindLabel = (kind: string) => (kind === 'host' ? 'Host agent' : kind === 'waf' ? 'WAF agent' : kind);
 
-  // ── Host key and lifecycle (typed confirmations) ─────────────────
+  // Host key and lifecycle (typed confirmations)
   const ACTION_TIER: Record<HostAction, ReturnType<typeof tierFor>> = {
     rotate: tierFor('rotate-host-key'),
     revoke: tierFor('revoke-host'),

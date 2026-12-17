@@ -149,7 +149,6 @@
     selectionLabel = undefined
   }: Props = $props();
 
-  // ── Selection ──────────────────────────────────────────────────────────
   const selectable = $derived(Boolean(onselectionchange));
   const selectedSet = $derived(new Set(selectedKeys));
   const allRowKeys = $derived(selectable ? rows.map((row) => rowKey(row)) : []);

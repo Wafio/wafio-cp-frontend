@@ -34,7 +34,7 @@
   const project = $derived(ctx.project);
   const canConfigure = $derived(ctx.canConfigure);
 
-  // ── Tabs (URL: ?tab=policy; details is the default) ──
+  // Tabs (URL: ?tab=policy; details is the default)
   const TABS_ID = 'project-settings';
   const TABS = [
     { id: 'details', label: 'Project details' },
@@ -63,7 +63,7 @@
   }
   const ids = (id: string) => tabDomIds(TABS_ID, id);
 
-  // ── Leave prompt shared by both panels ──
+  // Leave prompt shared by both panels
   let leavePrompt = $state<{ message: string; resolve: (ok: boolean) => void } | null>(null);
   function askLeave(message: string): Promise<boolean> {
     leavePrompt?.resolve(false);
@@ -75,7 +75,6 @@
     current?.resolve(ok);
   }
 
-  // ── Project details ──
   let details = $state({ name: '', description: '' });
   const detailsTracker = createDirtyTracker(() => details, { confirm: askLeave });
   let detailsLoadedFor = '';
@@ -130,7 +129,6 @@
     detailsError = '';
   }
 
-  // ── Default WAF policy ──
   let config = $state<ProjectConfig | null>(null);
   let configError = $state('');
   let configLoading = $state(false);

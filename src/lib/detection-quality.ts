@@ -69,8 +69,6 @@ export function topFalsePositives(rows: readonly FeedbackBreakdownRow[] | null |
     .slice(0, Math.max(0, limit));
 }
 
-// ── Decision mix ──────────────────────────────────────────────────────
-
 export interface ShareItem {
   label: string;
   value: number;

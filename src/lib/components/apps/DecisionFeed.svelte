@@ -83,7 +83,6 @@
   /** How long a row that arrived live stays highlighted. */
   const FRESH_MS = 10_000;
 
-  // ── Columns ─────────────────────────────────────────────────────────────
   type ColumnKey = 'time' | 'action' | 'method' | 'uri' | 'client' | 'strength' | 'host' | 'country' | 'detection' | 'payload' | 'categories' | 'latency' | 'status';
   const ALL_COLUMNS: { key: ColumnKey; label: string; fixed?: boolean }[] = [
     { key: 'time', label: 'Time', fixed: true },
@@ -141,7 +140,6 @@
     })),
   );
 
-  // ── State ───────────────────────────────────────────────────────────────
   let live = $state(true);
   let streamState = $state<SSEConnectionState | 'off'>('off');
   let streamError = $state('');
@@ -149,7 +147,6 @@
   /** Keys of rows that arrived live, highlighted for FRESH_MS. */
   let freshKeys = $state<Set<string>>(new Set());
 
-  // ── Stored rows ─────────────────────────────────────────────────────────
   let rows = $state<WAFDecisionRow[]>([]);
   let total = $state(0);
   let totalCapped = $state(false);
@@ -243,7 +240,7 @@
     anyStored = probe.error ? null : (probe.data?.decisions.length ?? 0) > 0;
   }
 
-  // ── Live updates: rows newer than the newest shown ─────────────────────
+  // Live updates: rows newer than the newest shown
   let newerBusy = false;
   let newerAgain = false;
   /** A signal arrived while a full load was running; its query may predate the write. */
@@ -368,7 +365,6 @@
     void poller.trigger();
   }
 
-  // ── Live updates ────────────────────────────────────────────────────────
   // The stream carries `stored` signals only (?app_id=); rows come from the
   // same endpoint as the page, so filters and the country are the server's.
   $effect(() => {
@@ -424,7 +420,6 @@
             : 'Live off',
   );
 
-  // ── Filters ─────────────────────────────────────────────────────────────
   let searchText = $state(untrack(() => filter.q));
   let ipText = $state(untrack(() => filter.ip ?? ''));
   $effect(() => {
@@ -472,7 +467,6 @@
   const active = $derived(feedFilterActive(f));
   const emptyText = $derived(emptyDecisionsText(range, { filtered: active, anyStored }));
 
-  // ── Drawer ──────────────────────────────────────────────────────────────
   let selected = $state<WAFDecisionRow | null>(null);
 
   const rowKey = (row: WAFDecisionRow): string => decisionKey(row);
