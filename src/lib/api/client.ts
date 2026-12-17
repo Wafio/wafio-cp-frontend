@@ -58,6 +58,35 @@ export interface PageParams { limit?: number; offset?: number }
  *  `limit`/`offset` describe the returned window. */
 export interface PageMeta { total: number; limit: number; offset: number }
 
+/** The error of a non-2xx JSON response: every field the server may add, kept only when it has the right type. */
+function httpError(res: Response, body: any, code: string | undefined): ApiError {
+  return {
+    kind: "http",
+    status: res.status,
+    error: typeof body?.error === 'string' ? body.error : 'Request failed',
+    code,
+    detail: body?.detail,
+    hint: typeof body?.hint === 'string' ? body.hint : undefined,
+    retry_after_seconds: typeof body?.retry_after_seconds === 'number'
+      ? body.retry_after_seconds
+      : parseRetryAfter(res.headers?.get?.('Retry-After')),
+    forbidden: Array.isArray(body?.forbidden)
+      ? body.forbidden.filter((name: unknown): name is string => typeof name === 'string')
+      : undefined,
+    host_ids: Array.isArray(body?.host_ids)
+      ? body.host_ids.filter((id: unknown): id is string => typeof id === 'string')
+      : undefined,
+    matched: typeof body?.matched === 'number' ? body.matched : undefined,
+    field: typeof body?.field === 'string' ? body.field : undefined,
+    reason: typeof body?.reason === 'string' ? body.reason : undefined,
+    host: typeof body?.host === 'string' ? body.host : undefined,
+    retry_after: typeof body?.retry_after === 'number' ? body.retry_after : undefined,
+    feature: typeof body?.feature === 'string' ? body.feature : undefined,
+    agent: typeof body?.agent === 'string' ? body.agent : undefined,
+    parts: Array.isArray(body?.parts) ? body.parts.filter((part: unknown): part is string => typeof part === 'string') : undefined,
+  };
+}
+
 export async function api<T>(
   path: string,
   options: RequestInit & { json?: unknown } = {},
@@ -94,36 +123,9 @@ export async function api<T>(
   }
 
   if (!res.ok) {
-    const errorMessage = typeof body?.error === 'string' ? body.error : 'Request failed';
     const code = typeof body?.code === 'string' ? body.code : undefined;
     if (isSessionExpired(path, res.status, code)) handleUnauthorized();
-    return {
-      error: {
-        kind: "http",
-        status: res.status,
-        error: errorMessage,
-        code,
-        detail: body?.detail,
-        hint: typeof body?.hint === 'string' ? body.hint : undefined,
-        retry_after_seconds: typeof body?.retry_after_seconds === 'number'
-          ? body.retry_after_seconds
-          : parseRetryAfter(res.headers?.get?.('Retry-After')),
-        forbidden: Array.isArray(body?.forbidden)
-          ? body.forbidden.filter((name: unknown): name is string => typeof name === 'string')
-          : undefined,
-        host_ids: Array.isArray(body?.host_ids)
-          ? body.host_ids.filter((id: unknown): id is string => typeof id === 'string')
-          : undefined,
-        matched: typeof body?.matched === 'number' ? body.matched : undefined,
-        field: typeof body?.field === 'string' ? body.field : undefined,
-        reason: typeof body?.reason === 'string' ? body.reason : undefined,
-        host: typeof body?.host === 'string' ? body.host : undefined,
-        retry_after: typeof body?.retry_after === 'number' ? body.retry_after : undefined,
-        feature: typeof body?.feature === 'string' ? body.feature : undefined,
-        agent: typeof body?.agent === 'string' ? body.agent : undefined,
-        parts: Array.isArray(body?.parts) ? body.parts.filter((part: unknown): part is string => typeof part === 'string') : undefined,
-      },
-    };
+    return { error: httpError(res, body, code) };
   }
   if (validateResponse && !validateResponse(body)) return {error:{kind:"protocol",status:res.status,error:"Server response does not match the operation"}};
   const method = (options.method ?? 'GET').toUpperCase();
