@@ -262,4 +262,20 @@ describe('createProjectEventStream', () => {
     expect(streamCalls()).toHaveLength(0);
     expect(conn.state).toBe('closed');
   });
+
+  test('close() right after the stream response arrives never reports open', async () => {
+    const states: string[] = [];
+    let conn: ReturnType<typeof createProjectEventStream> | undefined;
+    respond = (call) => {
+      if (call.url.endsWith('/stream-ticket')) return ticketResponse();
+      // Runs after the stream request resumed and before the connection acts on its response.
+      queueMicrotask(() => queueMicrotask(() => conn?.close()));
+      return eventStream('event: agents\ndata: []\n\n');
+    };
+    conn = createProjectEventStream({ projectId: 'p1', stream: 'waf', events: {}, onStateChange: (s) => states.push(s) });
+    await settle();
+    expect(states.at(-1)).toBe('closed');
+    expect(states).not.toContain('open');
+    expect(ticketCalls()).toHaveLength(1);
+  });
 });

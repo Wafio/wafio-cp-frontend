@@ -396,6 +396,10 @@ export function createProjectEventStream(options: ProjectEventStreamOptions): SS
 
 		const res = await openStream(attempt);
 		if (!res) return;
+		if (closed || attempt !== epoch) {
+			void res.body?.cancel().catch(() => {});
+			return;
+		}
 
 		backoffMs = MIN_RECONNECT_MS;
 		closedReason = null;
