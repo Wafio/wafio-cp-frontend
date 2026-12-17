@@ -191,3 +191,5 @@ export function registerWithInvite(data: { token: string; email: string; name: s
     body: JSON.stringify(data),
   }, isAuthSession);
 }
+
+// No user search: GET /api/users/search listed accounts across tenants.

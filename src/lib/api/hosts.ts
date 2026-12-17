@@ -28,6 +28,7 @@ export interface HostBundleStatus {
 // (optionally) one or more `wafio-waf-agent` processes. Keys are issued
 // once; the server never stores the plain secret.
 
+/** repository.Host, omitempty fields are optional. */
 export interface Host {
   id: string;
   project_id: string;
@@ -251,6 +252,7 @@ export interface DetectionRulesApplyBody {
   source_digest?: string;
 }
 
+/** GET /hosts/fleet, one page of fleet rows (limit ≤ 100); `hostId` narrows to one host. */
 export async function listHostFleet(projectId: string, page?: PageParams, hostId?: string) {
   const path = hostId ? `/api/projects/${projectId}/hosts/fleet?host_id=${encodeURIComponent(hostId)}` : `/api/projects/${projectId}/hosts/fleet`;
   return api<HostFleetPage>(withPage(path, page));
@@ -278,5 +280,3 @@ export async function applyTracePoliciesToHosts(projectId: string, body: TracePo
 export async function applyDetectionRulesToHosts(projectId: string, body: DetectionRulesApplyBody) {
   return api<HostApplyResponse>(`/api/projects/${projectId}/hosts/apply/detection-rules`, { method: 'POST', body: JSON.stringify(body) });
 }
-
-/** GET /agent-connect-info, values the host-agent installer asks for. */

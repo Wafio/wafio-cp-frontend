@@ -129,12 +129,12 @@ export interface AgentEnrollmentLimits {
   cert_validity_days: number;
 }
 
-/** GET /hosts/fleet, one page of fleet rows (limit ≤ 100); `hostId` narrows to one host. */
-
+/** GET /agent-connect-info, values the host-agent installer asks for. */
 export async function getAgentConnectInfo(projectId: string) {
   return api<AgentConnectInfo>(`/api/projects/${projectId}/agent-connect-info`);
 }
 
+// No SSH setup endpoint: it dialled arbitrary hosts from the control plane with SSH credentials; agents are installed on the host.
 export async function getAgent(agentId: string) {
   return api<FleetAgent>(`/api/fleet/agents/${agentId}`);
 }

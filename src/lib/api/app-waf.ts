@@ -155,8 +155,6 @@ export async function getAppWAFGeo(
   }>(`/api/projects/${projectId}/apps/${appId}/waf-events/geo${qs ? '?' + qs : ''}`);
 }
 
-/** repository.Host, omitempty fields are optional. */
-
 // Per-app WAF config (rules_json).
 /** Where GET …/routes/:appId/config found the rules. */
 export type AppConfigSource = 'app' | 'project' | 'default';
