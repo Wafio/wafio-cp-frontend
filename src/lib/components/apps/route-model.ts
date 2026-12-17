@@ -851,13 +851,13 @@ export interface ValidateRouteOptions {
   requireRouting?: boolean;
 }
 
-export function validateRouteForm(form: RouteForm, opts: ValidateRouteOptions = {}): RouteErrors {
-  const requireRouting = opts.requireRouting ?? true;
-  const errors: RouteErrors = {};
+function nameErrors(form: RouteForm, errors: RouteErrors) {
   const name = form.name.trim();
   if (!name) errors.name = 'Enter a name.';
   else if (name.length < 2 || name.length > 64) errors.name = 'Name must be 2–64 characters.';
+}
 
+function upstreamErrors(form: RouteForm, requireRouting: boolean, errors: RouteErrors) {
   const addr = form.upstreamAddr.trim();
   if (!addr) {
     if (requireRouting) errors.upstreamAddr = form.upstreamType === 'fcgi' ? 'Enter the FastCGI address.' : 'Enter the upstream URL.';
@@ -875,7 +875,9 @@ export function validateRouteForm(form: RouteForm, opts: ValidateRouteOptions = 
     const index = form.fcgiIndex.trim();
     if (index && (index.includes('/') || index.length > 128)) errors.fcgiIndex = 'Index file is a file name such as index.php.';
   }
+}
 
+function listenErrors(form: RouteForm, requireRouting: boolean, errors: RouteErrors) {
   const host = form.listenHost.trim();
   if (host && !isIP(host)) errors.listenHost = 'Listen address must be an IP address, e.g. 0.0.0.0 or 127.0.0.1.';
   if (form.listenPort === null || Number.isNaN(form.listenPort)) {
@@ -883,8 +885,9 @@ export function validateRouteForm(form: RouteForm, opts: ValidateRouteOptions = 
   } else if (!Number.isInteger(form.listenPort) || form.listenPort < 1 || form.listenPort > 65_535) {
     errors.listenPort = 'Listen port must be between 1 and 65535.';
   }
+}
 
-  const p = form.proxy;
+function timeoutAndSizeErrors(p: ProxyForm, errors: RouteErrors) {
   const timeouts: [FixedRouteField, number][] = [
     ['proxy.connectMs', p.connectMs],
     ['proxy.upstreamMs', p.upstreamMs],
@@ -908,12 +911,18 @@ export function validateRouteForm(form: RouteForm, opts: ValidateRouteOptions = 
     const problem = rangeError(value, lo, hi, ROUTE_FIELD_LABELS[field], unit);
     if (problem) errors[field] = problem;
   }
+}
+
+function hostHeaderErrors(p: ProxyForm, errors: RouteErrors) {
   if (p.hostMode === 'custom') {
     if (!p.hostValue.trim()) errors['proxy.hostValue'] = 'Enter the Host value to send upstream.';
     else if (/[\r\n]/.test(p.hostValue)) errors['proxy.hostValue'] = 'Host value must not contain line breaks.';
   }
   const prefix = checkStripPathPrefix(p.stripPathPrefix.trim());
   if (prefix) errors['proxy.stripPathPrefix'] = prefix;
+}
+
+function pathUpstreamErrors(p: ProxyForm, errors: RouteErrors) {
   for (const problem of pathUpstreamProblems(pathUpstreamsTo(p.pathUpstreams))) {
     if (problem.key === null) {
       errors.pathUpstreams = problem.message;
@@ -925,6 +934,9 @@ export function validateRouteForm(form: RouteForm, opts: ValidateRouteOptions = 
     if (problem.key === 'upstream_url' && row.upstreamAddr.trim() === '') message = 'Enter the address of the backend.';
     errors[pathRowFieldOf(problem.index, problem.key)] = message;
   }
+}
+
+function forwardingErrors(p: ProxyForm, errors: RouteErrors) {
   if (p.trustForwarded) {
     const proxies = validateTrustedProxies(p.trustedProxies);
     if (proxies) errors['proxy.trustedProxies'] = proxies;
@@ -933,6 +945,18 @@ export function validateRouteForm(form: RouteForm, opts: ValidateRouteOptions = 
   if (req) errors['proxy.reqHeaders'] = req;
   const resp = validateHeaderRules(p.respHeaders);
   if (resp) errors['proxy.respHeaders'] = resp;
+}
+
+export function validateRouteForm(form: RouteForm, opts: ValidateRouteOptions = {}): RouteErrors {
+  const requireRouting = opts.requireRouting ?? true;
+  const errors: RouteErrors = {};
+  nameErrors(form, errors);
+  upstreamErrors(form, requireRouting, errors);
+  listenErrors(form, requireRouting, errors);
+  timeoutAndSizeErrors(form.proxy, errors);
+  hostHeaderErrors(form.proxy, errors);
+  pathUpstreamErrors(form.proxy, errors);
+  forwardingErrors(form.proxy, errors);
   return errors;
 }
 
