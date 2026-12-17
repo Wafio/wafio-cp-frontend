@@ -397,11 +397,17 @@ export interface SetupStep {
   waitingFor?: string;
 }
 
+export interface SetupChecklist {
+  steps: SetupStep[];
+  complete: boolean;
+  remaining: number;
+}
+
 /**
  * The Get started checklist from API state. `complete` when every step is
  * done; unknown steps never count as done.
  */
-export function setupChecklist(state: SetupState, root: string): { steps: SetupStep[]; complete: boolean; remaining: number } {
+export function setupChecklist(state: SetupState, root: string): SetupChecklist {
   const known = (n: number | null) => n !== null;
   const steps: SetupStep[] = [
     {

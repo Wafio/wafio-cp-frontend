@@ -3,7 +3,7 @@
   install command of the credential step is shown while no agent has connected yet.
 -->
 <script lang="ts">
-  import type { SetupState, SetupStep } from '#lib/overview.js';
+  import type { SetupChecklist, SetupState, SetupStep } from '#lib/overview.js';
   import Button from '#lib/components/ui/Button.svelte';
   import Select from '#lib/components/ui/Select.svelte';
 
@@ -24,7 +24,7 @@
     onhide,
     oncopy,
   }: {
-    checklist: { steps: SetupStep[]; complete: boolean; remaining: number };
+    checklist: SetupChecklist;
     nextStep: SetupStep | null;
     setup: SetupState | null;
     command: string;
