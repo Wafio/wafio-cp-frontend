@@ -5,17 +5,8 @@ import { SEMANTIC_ENGINES } from './engines';
 import { formatEngineByteSize, listOrUndefined, n, obj, parseEngineByteSize, splitLines, storedAction, withEngineAction, withoutKeys } from './helpers';
 import { pathRuleToJson } from './path-rules';
 
-/**
- * Writes `draft` on top of `original`. Keys the form does not manage are
- * kept; clearing an optional value writes `undefined` so the merge removes
- * it (JSON serialization then omits it).
- */
-export function rulesFromDraft(draft: PolicyDraft, original: Json | null | undefined, options: PolicyOptions = {}): Json {
-  const orig = obj(original);
-  const origSp = obj(orig.semantic_policies);
-  const origBot = obj(orig.bot_protection);
-  const origBlockTarget = obj(orig.block_policy).target;
-
+/** The `semantic_policies` block: the inspection switch, the engine switches and every engine entry. */
+function semanticPoliciesToJson(draft: PolicyDraft, origSp: Json): Json {
   const semanticPolicies: Json = {
     // Off saves `inspection_off`; on saves nothing. Either way the two keys of a v1 document go.
     ...Object.fromEntries(INSPECTION_KEYS.map((key) => [key, undefined])),
@@ -50,12 +41,14 @@ export function rulesFromDraft(draft: PolicyDraft, original: Json | null | undef
     const policy = serializeSemanticPolicy(saved, n(d.block, meta.defaultBlock), n(d.soft, meta.defaultSoft), !d.enabled);
     semanticPolicies[meta.key] = withEngineAction(policy, action, saved.action !== undefined);
   }
+  return semanticPolicies;
+}
 
-  // Bot protection: one mode control. "Off" keeps the last active mode in
-  // `mode` (the engine only runs when enabled && mode != off).
+/** Bot protection is one mode control. "Off" keeps the last active mode in `mode` (the engine only runs when enabled && mode != off). */
+function botToJson(draft: PolicyDraft, origBot: Json): Json {
   const botMode = draft.bot.mode;
   const savedMode = typeof origBot.mode === 'string' && origBot.mode ? origBot.mode : 'off';
-  const bot: Json = {
+  return {
     enabled: botMode !== 'off',
     mode: botMode !== 'off' ? botMode : savedMode,
     base_score: n(draft.bot.baseScore, 100),
@@ -72,13 +65,15 @@ export function rulesFromDraft(draft: PolicyDraft, original: Json | null | undef
     browser_impersonation_check: draft.bot.browserImpersonation,
     block_ai_crawlers: draft.bot.blockAICrawlers
   };
+}
 
+/** The `challenge` block, which also holds the custom response pages and their formats. */
+function challengeToJson(draft: PolicyDraft, origChallenge: Json): Json {
   const c = draft.challenge;
   const res = draft.responses;
-  const origChallenge = obj(orig.challenge);
   // Empty text is omitted, unless the saved config spelled it out as "" (same meaning either way).
   const textFor = (key: string, value: string) => value.trim() || (origChallenge[key] === '' ? '' : undefined);
-  const challenge: Json = {
+  return {
     enabled: c.enabled,
     type: c.type,
     site_key: textFor('site_key', c.siteKey),
@@ -111,21 +106,53 @@ export function rulesFromDraft(draft: PolicyDraft, original: Json | null | undef
     custom_geo_block_xml: textFor('custom_geo_block_xml', res.geoBlockXml),
     custom_ip_rep_block_xml: textFor('custom_ip_rep_block_xml', res.ipRepXml)
   };
+}
 
-  // request_body_limit: keep the saved spelling ("5M") when the size did not change.
+/** request_body_limit: keeps the saved spelling ("5M") when the size did not change. */
+function bodyLimitToJson(draft: PolicyDraft, orig: Json): string | number | undefined {
   const savedBodyLimit = orig.request_body_limit;
-  const bodyLimit = draft.bodyLimit && draft.bodyLimit > 0
-    ? (parseEngineByteSize(savedBodyLimit) === draft.bodyLimit ? savedBodyLimit : formatEngineByteSize(draft.bodyLimit))
+  return draft.bodyLimit && draft.bodyLimit > 0
+    ? (parseEngineByteSize(savedBodyLimit) === draft.bodyLimit ? (savedBodyLimit as string | number) : formatEngineByteSize(draft.bodyLimit))
     : undefined;
+}
 
-  // SSRF blocklist: lines and file path round-trip to their own keys,
-  // in the block the engine reads ("ssrf", or legacy "fast_scan" when that is
-  // the only one present). The path is never turned into a blocklist entry.
+/**
+ * SSRF blocklist: lines and file path round-trip to their own keys,
+ * in the block the engine reads ("ssrf", or legacy "fast_scan" when that is
+ * the only one present). The path is never turned into a blocklist entry.
+ */
+function ssrfEdits(draft: PolicyDraft, orig: Json): Json {
   const ssrfKey = orig.ssrf && typeof orig.ssrf === 'object' ? 'ssrf' : orig.fast_scan && typeof orig.fast_scan === 'object' ? 'fast_scan' : 'ssrf';
   const ssrfList = splitLines(draft.ssrf.list, { comments: true });
   const ssrfPath = draft.ssrf.path.trim();
-  const ssrfEdits: Json = { ssrf_blocklist: listOrUndefined(ssrfList), ssrf_blocklist_path: ssrfPath || undefined };
-  const writeSsrf = ssrfKey in orig || ssrfList.length > 0 || ssrfPath !== '';
+  const edits: Json = { ssrf_blocklist: listOrUndefined(ssrfList), ssrf_blocklist_path: ssrfPath || undefined };
+  const write = ssrfKey in orig || ssrfList.length > 0 || ssrfPath !== '';
+  return write ? { [ssrfKey]: edits } : {};
+}
+
+function websocketToJson(draft: PolicyDraft): Json {
+  const w = draft.websocket;
+  return {
+    enabled: w.enabled,
+    origin_check: { enabled: w.originCheck, allowed_origins: splitLines(w.origins) },
+    limits: {
+      max_text_bytes: n(w.maxTextBytes, 0),
+      max_binary_bytes: n(w.maxBinaryBytes, 0),
+      max_messages_per_min: n(w.maxMessagesPerMin, 0)
+    },
+    scan_server_frames: w.scanServerFrames,
+    scan_binary_hashes: w.scanBinaryHashes
+  };
+}
+
+/**
+ * Writes `draft` on top of `original`. Keys the form does not manage are
+ * kept; clearing an optional value writes `undefined` so the merge removes
+ * it (JSON serialization then omits it).
+ */
+export function rulesFromDraft(draft: PolicyDraft, original: Json | null | undefined, options: PolicyOptions = {}): Json {
+  const orig = obj(original);
+  const origBlockTarget = obj(orig.block_policy).target;
 
   const edits: Json = {
     geo: {
@@ -143,7 +170,7 @@ export function rulesFromDraft(draft: PolicyDraft, original: Json | null | undef
       // Absent and "" mean WAFio only: an untouched policy keeps the spelling it had.
       target: draft.blockPolicy.target === 'waf' && !origBlockTarget ? origBlockTarget : draft.blockPolicy.target
     },
-    request_body_limit: bodyLimit,
+    request_body_limit: bodyLimitToJson(draft, orig),
     content_scan: {
       enabled: draft.contentScan.enabled,
       mode: draft.contentScan.mode,
@@ -161,26 +188,13 @@ export function rulesFromDraft(draft: PolicyDraft, original: Json | null | undef
       key_fields: splitLines(draft.flood.keyFields, { commas: true }),
       allow_ips: splitLines(draft.flood.allowIps, { commas: true })
     },
-    ...(writeSsrf ? { [ssrfKey]: ssrfEdits } : {}),
-    bot_protection: bot,
-    challenge,
-    semantic_policies: semanticPolicies,
+    ...ssrfEdits(draft, orig),
+    bot_protection: botToJson(draft, obj(orig.bot_protection)),
+    challenge: challengeToJson(draft, obj(orig.challenge)),
+    semantic_policies: semanticPoliciesToJson(draft, obj(orig.semantic_policies)),
     path_exceptions: draft.pathRules.length ? draft.pathRules.map(pathRuleToJson) : undefined
   };
-  if (options.includeWebSocket) {
-    const w = draft.websocket;
-    edits.websocket = {
-      enabled: w.enabled,
-      origin_check: { enabled: w.originCheck, allowed_origins: splitLines(w.origins) },
-      limits: {
-        max_text_bytes: n(w.maxTextBytes, 0),
-        max_binary_bytes: n(w.maxBinaryBytes, 0),
-        max_messages_per_min: n(w.maxMessagesPerMin, 0)
-      },
-      scan_server_frames: w.scanServerFrames,
-      scan_binary_hashes: w.scanBinaryHashes
-    };
-  }
+  if (options.includeWebSocket) edits.websocket = websocketToJson(draft);
   return withoutLegacyKeys(withoutAbsentDefaults(mergeWafRules(orig, edits), orig));
 }
 
