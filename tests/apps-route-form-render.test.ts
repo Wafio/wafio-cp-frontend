@@ -3,7 +3,7 @@
 import './support/runes';
 import './support/ssr';
 import { describe, expect, test } from 'bun:test';
-import { cloudflareHint, emptyRouteForm } from '../src/lib/components/apps/route-model';
+import { cloudflareHint, emptyPathUpstream, emptyRouteForm } from '../src/lib/components/apps/route-model';
 import { renderComponent } from './support/ssr';
 
 // The UI barrel pulls in PageHeader, which reads `dev` from SvelteKit.
@@ -37,6 +37,14 @@ describe('FastCGI keep-alive switch', () => {
     expect(tag(await render('fcgi', true))).toContain('aria-checked="true"');
   });
 
+  test('the type is called FastCGI, and the index hint says a folder with its own index file runs it', async () => {
+    const html = await render('fcgi');
+    expect(html).toMatch(/value="fcgi"[^>]*>\s*FastCGI\s*<\/label>/);
+    expect(html).not.toContain('FastCGI (PHP-FPM)');
+    expect(html).toContain('A folder that has its own index file runs that file, for example /wp-admin/, when the agent can read the document root.');
+    expect(html).not.toMatch(/for PHP/i);
+  });
+
   test('is not offered for an HTTP upstream', async () => {
     expect(await render('http')).not.toContain('Keep FastCGI connections');
   });
@@ -60,5 +68,66 @@ describe('Trusted proxies, Cloudflare preset', () => {
     // Between that fieldset and the button every nested fieldset is closed again, so the button is still inside it.
     const before = html.slice(open, html.indexOf("Use Cloudflare's addresses"));
     expect(before.match(/<fieldset[\s>]/g)?.length).toBe((before.match(/<\/fieldset>/g)?.length ?? 0) + 1);
+  });
+});
+
+describe('Backends by path', () => {
+  const withRows = (rows: Partial<ReturnType<typeof emptyPathUpstream>>[], props: object = {}) => {
+    const initial = emptyRouteForm();
+    initial.proxy.pathUpstreams = rows.map((r) => ({ ...emptyPathUpstream(), ...r }));
+    return renderComponent(AppRouteForm, { initial, onsubmit: async () => null, ...props } as never);
+  };
+
+  test('is offered with no row, its help in plain words, and examples from more than one kind of backend', async () => {
+    const html = await withRows([]);
+    expect(html).toContain('Backends by path');
+    expect(html).toContain('No paths. Every request goes to the upstream above.');
+    expect(html).toContain('Add a backend by path');
+    expect(html).toContain('0 / 32');
+    expect(html).toContain('the longest one wins');
+    expect(html).toContain('WAFio still inspects the request first');
+    expect(html).toContain('WebSocket works on a backend of the type HTTP or unix socket, also when the upstream above is FastCGI.');
+    expect(html).toContain('The backend gets the full path');
+    expect(html).toContain('unless you turn on Remove the path before forwarding');
+    for (const example of ['http://127.0.0.1:8080', 'unix:/run/api.sock', 'unix:/run/php/blog.sock']) expect(html).toContain(example);
+    expect(html).not.toMatch(/for PHP/i);
+    expect(html).not.toContain('FastCGI (PHP-FPM)');
+    expect(html).not.toContain('Keep FastCGI connections');
+  });
+
+  test('a row has its labels, and an HTTP row has no FastCGI fields', async () => {
+    const html = await withRows([{ path: '/app', upstreamAddr: 'http://127.0.0.1:8080' }]);
+    expect(html).toContain('Backend 1: /app');
+    for (const label of ['Path', 'Backend address', 'Backend type', 'Remove the path before forwarding']) expect(html).toContain(label);
+    expect(html).toContain('value="/app"');
+    expect(html).toContain('value="http://127.0.0.1:8080"');
+    expect(html).toContain('aria-label="Remove backend 1, /app"');
+    expect(html).toContain('1 / 32');
+    expect(html).not.toContain('Index file');
+    expect(html).not.toContain('Keep FastCGI connections');
+  });
+
+  test('a FastCGI row has the document root, the index and the keep-open switch', async () => {
+    const html = await withRows([{ path: '/blog', upstreamType: 'fcgi', upstreamAddr: 'unix:/run/php/blog.sock', fcgiDocRoot: '/srv/blog', fcgiIndex: 'main.php' }]);
+    expect(html).toContain('FastCGI address');
+    expect(html).toContain('runs that file, for example /wp-admin/, when the agent can read the document root');
+    expect(html).toContain('value="/srv/blog"');
+    expect(html).toContain('value="main.php"');
+    expect(html).toContain('Keep FastCGI connections open between requests');
+  });
+
+  test('is visible without opening the proxy settings', async () => {
+    const html = await withRows([]);
+    const details = html.indexOf('<details');
+    expect(details).toBeGreaterThan(-1);
+    expect(html.indexOf('Backends by path')).toBeLessThan(details);
+  });
+
+  test('shows a saved row as it was stored, one list for a FastCGI main backend too', async () => {
+    const initial = { ...emptyRouteForm(), upstreamType: 'fcgi' as const, upstreamAddr: 'unix:/run/php/main.sock', fcgiDocRoot: '/srv/main' };
+    initial.proxy = { ...initial.proxy, pathUpstreams: [{ ...emptyPathUpstream(), path: '/ws', upstreamAddr: 'http://127.0.0.1:8080' }] };
+    const html = await renderComponent(AppRouteForm, { initial, onsubmit: async () => null } as never);
+    expect(html).toContain('Backend 1: /ws');
+    expect(html).toContain('value="/ws"');
   });
 });

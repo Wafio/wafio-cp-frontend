@@ -3,9 +3,9 @@
 // words. What the panel renders for each state is in apps-speed-render.test.ts.
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import type { ApiError } from '../src/lib/api';
+import type { ApiError, PathUpstream } from '../src/lib/api';
 import { appWriteErrorMessage } from '../src/lib/components/apps/route-errors';
-import { checkStripPathPrefix } from '../src/lib/components/apps/route-model';
+import { checkPathUpstreams, checkStripPathPrefix } from '../src/lib/components/apps/route-model';
 import { lifetimeFromParts, lifetimeParts } from '../src/lib/components/apps/inputs';
 import { normalizeTLS } from '../src/lib/components/apps/tls';
 import { KEPT_NAMES, keptSegment } from '../src/lib/components/apps/kept-names';
@@ -56,6 +56,7 @@ interface Cases {
   compression: { name: string; in: CompressionInput; result?: unknown; field?: string; message?: string }[];
   static_files: { name: string; in: StaticFilesInput; result?: unknown; field?: string; message?: string }[];
   strip_path_prefix: { name: string; in: string; message?: string }[];
+  path_upstreams: { name: string; in: PathUpstream[] | null; field?: string; message?: string }[];
   canonical_host: { name: string; host: string; hosts: string[]; message?: string }[];
 }
 const backend = JSON.parse(readFileSync(new URL('./fixtures/backend/delivery-checks.json', import.meta.url), 'utf8')) as Cases;
@@ -97,6 +98,14 @@ describe('control plane parity', () => {
   test('every case of the path prefix check agrees with the server', () => {
     expect(backend.strip_path_prefix.length).toBeGreaterThanOrEqual(20);
     for (const c of backend.strip_path_prefix) expect({ name: c.name, got: checkStripPathPrefix(c.in) }).toEqual({ name: c.name, got: c.message ?? null });
+  });
+
+  test('every case of the paths list check agrees with the server: the first refused key, and its sentence', () => {
+    expect(backend.path_upstreams.length).toBeGreaterThanOrEqual(100);
+    expect(backend.path_upstreams.filter((c) => c.field).length).toBeGreaterThanOrEqual(50);
+    for (const c of backend.path_upstreams) {
+      expect({ name: c.name, got: checkPathUpstreams(c.in) }).toEqual({ name: c.name, got: c.field ? { field: c.field, message: c.message } : null });
+    }
   });
 
   test('every case of the main host name check agrees with the server', () => {
@@ -485,6 +494,15 @@ describe('the texts of the refusals', () => {
     expect(tooOldText('', 'compression')).toBe(`The WAF agent is too old for compression. ${FROM_RELEASE}`);
     expect(tooOldText('edge-1', 'the cache', agent({}, { cache: false }).features)).toBe(`edge-1 is too old for the cache. ${FROM_BUILD}`);
     expect(tooOldText('edge-1', 'the cache', agent({}, NO_PART).features)).toBe(`edge-1 is too old for the cache. ${FROM_RELEASE}`);
+  });
+
+  test('backends by path say a newer build, whatever else the agent has: v2.2.0 does not have them', () => {
+    expect(tooOldText('edge-1', 'backends by path', undefined, true)).toBe(`edge-1 is too old for backends by path. ${FROM_BUILD}`);
+    expect(agentRefusalText({ code: 'AGENT_TOO_OLD', agent: 'edge-1', feature: 'path_upstreams' })).toBe(`edge-1 is too old for backends by path. ${FROM_BUILD}`);
+    expect(unsupportedPartsText('edge-1', ['path_upstreams'])).toBe('edge-1 cannot run backends by path of this application. Turn them off first, or upgrade it.');
+    expect(
+      appWriteErrorMessage({ code: 'AGENT_TOO_OLD', error: 'x', agent: 'edge-1', feature: 'path_upstreams' }, 'Could not save the routing.'),
+    ).toBe(`edge-1 is too old for backends by path. ${FROM_BUILD}`);
   });
 
   test('the release is named in one place, and it is the last release without any part', () => {

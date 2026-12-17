@@ -203,12 +203,16 @@ export const COMPRESSION_LIMITS_FIXED = 'Answers over 8 MiB, and answers your ap
 export const FILES_FIXED =
   'Never served from the folder: folder listings, hidden files (names that start with a dot, except .well-known), PHP files, symbolic links, and any path with a part named like a system file or folder, such as profile, network, group, hosts, security, private, credentials or systemd. Those requests go to your application, or get Not found if you chose that. Visitors can resume large downloads.';
 
+/** The agent says Hello with this name for paths with their own backend; it has no EdgeStatus entry, so it is no EdgePart. */
+export const PATH_UPSTREAMS_PART = 'path_upstreams';
+
 /** How a part is named in a sentence about the agent. */
-export const PART_LABEL: Record<EdgePart, string> = {
+export const PART_LABEL: Record<EdgePart | typeof PATH_UPSTREAMS_PART, string> = {
   redirects: 'the main host name or path prefix',
   compression: 'compression',
   static_files: 'files from a folder',
   cache: 'the cache',
+  path_upstreams: 'backends by path',
 };
 
 const agentName = (agent: string): string => agent || 'The WAF agent';
@@ -221,9 +225,10 @@ export const AGENT_WITH_PARTS = 'v2.2.0 or newer';
 /**
  * The agent said Hello without the part. One that already has another part is a build from between the releases, so
  * the release number would mislead: it is told to take a newer build. `features` is what the agent said, when known.
+ * Backends by path came after the parts above, so `newerBuild` says it whatever the agent has.
  */
-export function tooOldText(agent: string, part: string, features?: AppDeliveryAgent['features']): string {
-  const between = features !== undefined && Object.values(features).includes(true);
+export function tooOldText(agent: string, part: string, features?: AppDeliveryAgent['features'], newerBuild = false): string {
+  const between = newerBuild || (features !== undefined && Object.values(features).includes(true));
   return `${agentName(agent)} is too old for ${part}. Upgrade it to ${between ? 'a newer build of the WAF agent' : `a WAF agent ${AGENT_WITH_PARTS}`} to use this.`;
 }
 
@@ -241,7 +246,9 @@ export const unsupportedPartsText = (agent: string, parts: readonly string[]): s
 
 /** The dashboard's text for the two 409 answers that name the agent; null for any other answer. */
 export function agentRefusalText(error: Pick<ApiError, 'code' | 'agent' | 'parts' | 'feature'> | undefined, partLabel?: string): string | null {
-  if (error?.code === 'AGENT_TOO_OLD') return tooOldText(error.agent ?? '', partLabel ?? PART_LABEL[error.feature as EdgePart] ?? 'this part');
+  if (error?.code === 'AGENT_TOO_OLD') {
+    return tooOldText(error.agent ?? '', partLabel ?? PART_LABEL[error.feature as EdgePart] ?? 'this part', undefined, error.feature === PATH_UPSTREAMS_PART);
+  }
   if (error?.code === 'FEATURE_UNSUPPORTED') return unsupportedPartsText(error.agent ?? '', error.parts ?? []);
   return null;
 }

@@ -22,12 +22,16 @@
   import ByteSizeInput from './ByteSizeInput.svelte';
   import HeaderRulesEditor from './HeaderRulesEditor.svelte';
   import PartStatus from './PartStatus.svelte';
+  import PathUpstreamsEditor from './PathUpstreamsEditor.svelte';
   import ProtectionModeSelect from './ProtectionModeSelect.svelte';
   import type { PartLine } from './speed';
+  import { pathUpstreamsErrorField } from './route-errors';
   import Select from '#lib/components/ui/Select.svelte';
   import {
     CLOUDFLARE_CONFIRM_TEXT,
     DEFAULT_FCGI_INDEX,
+    FCGI_INDEX_HINT,
+    FCGI_KEEP_CONN_HINT,
     PROXY_DEFAULTS,
     PROXY_LIMITS,
     cloneRouteForm,
@@ -92,7 +96,7 @@
   } = $props();
 
   const uid = $props.id();
-  const fid = (field: RouteField) => `${uid}-${field.replace('.', '-')}`;
+  const fid = (field: RouteField) => `${uid}-${field.replaceAll('.', '-')}`;
 
   let form = $state<RouteForm>(cloneRouteForm(untrack(() => initial)));
   const tracker = createDirtyTracker(() => form);
@@ -109,9 +113,10 @@
   });
   let confirmLowerOpen = $state(false);
   let confirmCloudflareOpen = $state(false);
-  /** Field errors from a 400 INVALID_PROXY_CONFIG; cleared when the field changes. */
+  /** Field errors from a 400 INVALID_PROXY_CONFIG; cleared when the fields they come from change. */
   let serverErrors = $state<RouteErrors>({});
   let serverErrorsFor = '';
+  const serverErrorSource = $derived(JSON.stringify([form.proxy.trustedProxies, form.proxy.pathUpstreams]));
 
   // A new `initial` (saved or reloaded) replaces the form and the baseline.
   // Callers pass a stable object (state set on load/save), never a literal.
@@ -127,9 +132,9 @@
   });
 
   $effect(() => {
-    const text = form.proxy.trustedProxies;
+    const source = serverErrorSource;
     untrack(() => {
-      if (serverErrors['proxy.trustedProxies'] && text !== serverErrorsFor) serverErrors = {};
+      if (Object.keys(serverErrors).length > 0 && source !== serverErrorsFor) serverErrors = {};
     });
   });
 
@@ -139,6 +144,7 @@
 
   const errors: RouteErrors = $derived(validateRouteForm(form, { requireRouting }));
   const shown: RouteErrors = $derived(submitted ? errors : {});
+  const pathErrors: RouteErrors = $derived({ ...serverErrors, ...shown });
   const errorList = $derived(routeErrorList(shown));
   const lowering = $derived(showMode && !creating && tierForProtectionMode(initial.mode, form.mode) !== 'none');
 
@@ -205,11 +211,13 @@
     try {
       const problem = await onsubmit(cloneRouteForm(form));
       const field = proxyErrorField(problem || null);
-      if (problem && field) {
+      const pathField = pathUpstreamsErrorField(problem || null);
+      if (problem && (field || pathField)) {
         // 400 INVALID_PROXY_CONFIG naming a field: show it on the field.
-        serverErrors = { [field]: problem };
-        serverErrorsFor = form.proxy.trustedProxies;
-        focusField(field);
+        const target = pathField?.field ?? (field as RouteField);
+        serverErrors = { [target]: pathField?.message ?? problem };
+        serverErrorsFor = serverErrorSource;
+        focusField(target);
       } else if (problem) {
         submitError = problem;
         failed = true;
@@ -261,7 +269,7 @@
               </label>
               <label class:active={form.upstreamType === 'fcgi'}>
                 <input type="radio" name={`${uid}-upstream-type`} value="fcgi" checked={form.upstreamType === 'fcgi'} onchange={() => setUpstreamType('fcgi')} />
-                FastCGI (PHP-FPM)
+                FastCGI
               </label>
             </div>
           </fieldset>
@@ -274,7 +282,7 @@
               optional={!requireRouting}
               error={shown.upstreamAddr}
               hint={form.upstreamType === 'fcgi'
-                ? 'unix:/run/php/php-fpm.sock or 127.0.0.1:9000. Allowed requests are passed to PHP-FPM.'
+                ? 'A FastCGI server: PHP-FPM on unix:/run/php/php-fpm.sock, or an application on 127.0.0.1:9000. Allowed requests are passed to it.'
                 : 'http:// or https:// URL, or unix:/run/app.sock. Allowed requests are forwarded here.'}
             >
               {#snippet children(c)}
@@ -295,18 +303,22 @@
             <Field label="Document root" id={fid('fcgiDocRoot')} required error={shown.fcgiDocRoot} hint="Base path of SCRIPT_FILENAME.">
               {#snippet children(c)}<input {...c} type="text" class="mono" autocomplete="off" placeholder="/var/www/html" bind:value={form.fcgiDocRoot} />{/snippet}
             </Field>
-            <Field label="Index file" id={fid('fcgiIndex')} error={shown.fcgiIndex} hint={`Default: ${DEFAULT_FCGI_INDEX}.`}>
+            <Field label="Index file" id={fid('fcgiIndex')} error={shown.fcgiIndex} hint={FCGI_INDEX_HINT}>
               {#snippet children(c)}<input {...c} type="text" class="mono" autocomplete="off" placeholder={DEFAULT_FCGI_INDEX} bind:value={form.fcgiIndex} />{/snippet}
             </Field>
             <div class="span-full">
               <Switch
                 bind:checked={form.fcgiKeepConn}
                 label="Keep FastCGI connections open between requests"
-                hint="Same as nginx fastcgi_keep_conn. Off, the agent opens a new connection to PHP-FPM for each request. Turn it on only if PHP is at least 8.2.36, 8.3.37, 8.4.28 or 8.5.13 for its 8.2, 8.3, 8.4 or 8.5 series; 8.1 and older are not fixed. Unfixed PHP-FPM can run part of a request body as a second request (CVE-2026-129289). Agents released before this option ignore it and keep connections open."
+                hint={FCGI_KEEP_CONN_HINT}
               />
             </div>
           {/if}
         </div>
+      </section>
+
+      <section class="route-section">
+        <PathUpstreamsEditor bind:rows={form.proxy.pathUpstreams} errors={pathErrors} idFor={fid} />
       </section>
 
       <section class="route-section" aria-labelledby={`${uid}-sec-listener`}>
