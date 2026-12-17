@@ -3,7 +3,7 @@
  * filters. Pure functions: the page loads the data, these decide what it
  * means, and the unit tests in tests/ cover them.
  */
-import type { HostIncident, OverviewEvidence, OverviewEvidenceAction } from './api';
+import type { HostIncident, OverviewAgentEvidence, OverviewEvidence, OverviewEvidenceAction } from './api';
 import { severityRank } from './tone';
 
 export function scopedWAFAgents<T extends { host_id?: string | null }>(agents: T[], hostID: string): T[] {
@@ -106,6 +106,161 @@ export function credentialsHref(root: string, params: { credential?: string; fil
   return `${root}/settings/credentials${qs ? `?${qs}` : ''}`;
 }
 
+type GroupInit = Omit<AttentionGroup, 'items' | 'count' | 'severity' | 'lastObserved'>;
+
+interface AttentionContext {
+  root: string;
+  agents: Map<string, OverviewAgentEvidence>;
+  hostName: (hostId: string | null | undefined) => string | null;
+  add: (key: string, init: () => GroupInit, item: AttentionItem) => void;
+  /** Incident-group facts that only the summary line needs. */
+  facts: (key: string, host: string | null, rule: string) => IncidentFacts;
+}
+
+/** Incidents from the incident list, which has the rule, the process and the counts. */
+function addIncidents(ctx: AttentionContext, incidents: HostIncident[]): void {
+  for (const incident of incidents) {
+    if (incident.status === 'resolved') continue;
+    const hostId = ctx.agents.get(incident.agent_id)?.host_id ?? null;
+    const host = ctx.hostName(hostId) ?? ctx.agents.get(incident.agent_id)?.name ?? 'Unknown host';
+    const rule = incident.technique_id || incident.tactic || 'Runtime rule';
+    const ruleName = [incident.technique_id, incident.tactic].filter(Boolean).join(' ') || 'Runtime incident';
+    const key = `incident:${hostId ?? incident.agent_id}:${rule}`;
+    ctx.add(key, () => ({
+      key,
+      kind: 'incident',
+      title: `${ruleName} on ${host}`,
+      summary: '',
+      action: { label: '', href: '' },
+    }), {
+      id: incident.id,
+      label: `${incident.comm || 'unknown process'}${incident.status === 'acknowledged' ? ' (acknowledged)' : ''}`,
+      detail: `${plural(incident.event_count ?? 0, 'event')}${incident.sample_description ? ` · ${incident.sample_description}` : ''}`,
+      severity: incident.severity_name || 'high',
+      observedAt: incident.last_seen_at ?? null,
+      dueAt: null,
+      href: runtimeHref(ctx.root, { host: hostId, incident: incident.id }),
+    });
+    const fact = ctx.facts(key, hostId, incident.technique_id || '');
+    fact.events += incident.event_count ?? 0;
+    if (incident.comm) fact.processes.push(incident.comm);
+  }
+}
+
+/** Incidents from the evidence rows, which name the host only. */
+function addIncidentActions(ctx: AttentionContext, actions: OverviewEvidenceAction[]): void {
+  for (const action of actions) {
+    const agent = ctx.agents.get(action.target_id);
+    const hostId = agent?.host_id ?? null;
+    const host = ctx.hostName(hostId) ?? agent?.name ?? 'Unknown host';
+    const key = `incident:${hostId ?? action.target_id}`;
+    ctx.facts(key, hostId, '');
+    ctx.add(key, () => ({
+      key,
+      kind: 'incident',
+      title: `Runtime incidents on ${host}`,
+      summary: '',
+      action: { label: '', href: '' },
+    }), {
+      id: action.id,
+      label: action.message,
+      detail: `Incident ${action.id.slice(0, 8)}`,
+      severity: action.severity,
+      observedAt: action.observed_at,
+      dueAt: null,
+      href: runtimeHref(ctx.root, { host: hostId, incident: action.id }),
+    });
+  }
+}
+
+function addHeartbeat(ctx: AttentionContext, action: OverviewEvidenceAction, agent: OverviewAgentEvidence | undefined, name: string): void {
+  const { root } = ctx;
+  const waf = agent?.kind === 'waf';
+  const kindKey = waf ? 'waf' : 'host';
+  ctx.add(`heartbeat:${kindKey}`, () => ({
+    key: `heartbeat:${kindKey}`,
+    kind: 'heartbeat',
+    title: waf ? 'WAF agents without a recent heartbeat' : 'Host agents without a recent heartbeat',
+    summary: '',
+    action: { label: '', href: waf ? `${root}/waf` : `${root}/hosts` },
+  }), {
+    id: action.id,
+    label: name,
+    detail: action.message,
+    severity: action.severity,
+    observedAt: action.observed_at,
+    dueAt: null,
+    href: waf ? `${root}/waf/${action.target_id}` : agent?.host_id ? `${root}/hosts/${agent.host_id}` : `${root}/hosts`,
+  });
+}
+
+function addConfiguration(ctx: AttentionContext, action: OverviewEvidenceAction, agent: OverviewAgentEvidence | undefined, name: string): void {
+  const { root } = ctx;
+  ctx.add('configuration', () => ({
+    key: 'configuration',
+    kind: 'configuration',
+    title: 'Configuration not confirmed by the agent',
+    summary: '',
+    action: { label: '', href: `${root}/waf` },
+  }), {
+    id: action.id,
+    label: name,
+    detail: action.message,
+    severity: action.severity,
+    observedAt: action.observed_at,
+    dueAt: null,
+    href: agent?.kind === 'waf' || !agent ? `${root}/waf/${action.target_id}` : agent.host_id ? `${root}/hosts/${agent.host_id}` : `${root}/hosts`,
+  });
+}
+
+function addCertificate(ctx: AttentionContext, action: OverviewEvidenceAction, name: string): void {
+  const { root } = ctx;
+  ctx.add('certificate', () => ({
+    key: 'certificate',
+    kind: 'certificate',
+    title: 'Agent certificates expired or expiring',
+    summary: '',
+    action: { label: '', href: credentialsHref(root, { filter: 'expiring' }) },
+  }), {
+    id: action.id,
+    label: name,
+    detail: action.message,
+    severity: action.severity,
+    observedAt: action.observed_at,
+    dueAt: action.due_at,
+    href: credentialsHref(root, { credential: action.target_id }),
+  });
+}
+
+function addOther(ctx: AttentionContext, action: OverviewEvidenceAction, name: string): void {
+  const { root } = ctx;
+  ctx.add(`other:${action.kind}`, () => ({
+    key: `other:${action.kind}`,
+    kind: 'other',
+    title: action.kind.replaceAll('_', ' '),
+    summary: '',
+    action: { label: '', href: root },
+  }), {
+    id: action.id,
+    label: name,
+    detail: action.message,
+    severity: action.severity,
+    observedAt: action.observed_at,
+    dueAt: action.due_at,
+    href: root,
+  });
+}
+
+/** One evidence action that is not an incident. */
+function addAction(ctx: AttentionContext, action: OverviewEvidenceAction): void {
+  const agent = ctx.agents.get(action.target_id);
+  const name = action.target_name || agent?.name || action.target_id;
+  if (action.kind === 'heartbeat') addHeartbeat(ctx, action, agent, name);
+  else if (action.kind === 'configuration') addConfiguration(ctx, action, agent, name);
+  else if (action.kind === 'certificate') addCertificate(ctx, action, name);
+  else addOther(ctx, action, name);
+}
+
 /**
  * Groups the evidence into one row per problem: incidents by
  * host × detection rule (technique), heartbeat gaps per agent kind, pending
@@ -114,158 +269,38 @@ export function credentialsHref(root: string, params: { credential?: string; fil
  */
 export function groupAttention(input: AttentionInput): AttentionGroup[] {
   const { evidence, projectRoot: root } = input;
-  const agents = new Map(evidence.agents.map((agent) => [agent.id, agent]));
-  const hostName = (hostId: string | null | undefined) => (hostId && input.hostNames?.[hostId]) || null;
   const groups = new Map<string, AttentionGroup>();
-  /** Incident-group facts that only the summary line needs. */
   const incidentFacts = new Map<string, IncidentFacts>();
-  const facts = (key: string, host: string | null, rule: string): IncidentFacts => {
-    let value = incidentFacts.get(key);
-    if (!value) {
-      value = { events: 0, processes: [], host, rule };
-      incidentFacts.set(key, value);
-    }
-    return value;
+  const ctx: AttentionContext = {
+    root,
+    agents: new Map(evidence.agents.map((agent) => [agent.id, agent])),
+    hostName: (hostId) => (hostId && input.hostNames?.[hostId]) || null,
+    facts: (key, host, rule) => {
+      let value = incidentFacts.get(key);
+      if (!value) {
+        value = { events: 0, processes: [], host, rule };
+        incidentFacts.set(key, value);
+      }
+      return value;
+    },
+    add: (key, init, item) => {
+      let group = groups.get(key);
+      if (!group) {
+        group = { ...init(), items: [], count: 0, severity: item.severity, lastObserved: null };
+        groups.set(key, group);
+      }
+      group.items.push(item);
+      group.count += 1;
+      group.severity = worst(group.severity, item.severity);
+      group.lastObserved = latest(group.lastObserved, item.observedAt);
+    },
   };
 
-  const add = (key: string, init: () => Omit<AttentionGroup, 'items' | 'count' | 'severity' | 'lastObserved'>, item: AttentionItem) => {
-    let group = groups.get(key);
-    if (!group) {
-      group = { ...init(), items: [], count: 0, severity: item.severity, lastObserved: null };
-      groups.set(key, group);
-    }
-    group.items.push(item);
-    group.count += 1;
-    group.severity = worst(group.severity, item.severity);
-    group.lastObserved = latest(group.lastObserved, item.observedAt);
-  };
-
-  // Incidents: from the incident list when available (rule, process, counts),
-  // otherwise from the evidence rows (host only).
-  const incidentActions = evidence.actions.filter((a) => a.kind === 'incident');
-  if (input.incidents) {
-    for (const incident of input.incidents) {
-      if (incident.status === 'resolved') continue;
-      const hostId = agents.get(incident.agent_id)?.host_id ?? null;
-      const host = hostName(hostId) ?? agents.get(incident.agent_id)?.name ?? 'Unknown host';
-      const rule = incident.technique_id || incident.tactic || 'Runtime rule';
-      const ruleName = [incident.technique_id, incident.tactic].filter(Boolean).join(' ') || 'Runtime incident';
-      const key = `incident:${hostId ?? incident.agent_id}:${rule}`;
-      add(key, () => ({
-        key,
-        kind: 'incident',
-        title: `${ruleName} on ${host}`,
-        summary: '',
-        action: { label: '', href: '' },
-      }), {
-        id: incident.id,
-        label: `${incident.comm || 'unknown process'}${incident.status === 'acknowledged' ? ' (acknowledged)' : ''}`,
-        detail: `${plural(incident.event_count ?? 0, 'event')}${incident.sample_description ? ` · ${incident.sample_description}` : ''}`,
-        severity: incident.severity_name || 'high',
-        observedAt: incident.last_seen_at ?? null,
-        dueAt: null,
-        href: runtimeHref(root, { host: hostId, incident: incident.id }),
-      });
-      const fact = facts(key, hostId, incident.technique_id || '');
-      fact.events += incident.event_count ?? 0;
-      if (incident.comm) fact.processes.push(incident.comm);
-    }
-  } else {
-    for (const action of incidentActions) {
-      const agent = agents.get(action.target_id);
-      const hostId = agent?.host_id ?? null;
-      const host = hostName(hostId) ?? agent?.name ?? 'Unknown host';
-      const key = `incident:${hostId ?? action.target_id}`;
-      facts(key, hostId, '');
-      add(key, () => ({
-        key,
-        kind: 'incident',
-        title: `Runtime incidents on ${host}`,
-        summary: '',
-        action: { label: '', href: '' },
-      }), {
-        id: action.id,
-        label: action.message,
-        detail: `Incident ${action.id.slice(0, 8)}`,
-        severity: action.severity,
-        observedAt: action.observed_at,
-        dueAt: null,
-        href: runtimeHref(root, { host: hostId, incident: action.id }),
-      });
-    }
-  }
+  if (input.incidents) addIncidents(ctx, input.incidents);
+  else addIncidentActions(ctx, evidence.actions.filter((a) => a.kind === 'incident'));
 
   for (const action of evidence.actions) {
-    if (action.kind === 'incident') continue;
-    const agent = agents.get(action.target_id);
-    const name = action.target_name || agent?.name || action.target_id;
-    if (action.kind === 'heartbeat') {
-      const waf = agent?.kind === 'waf';
-      const kindKey = waf ? 'waf' : 'host';
-      add(`heartbeat:${kindKey}`, () => ({
-        key: `heartbeat:${kindKey}`,
-        kind: 'heartbeat',
-        title: waf ? 'WAF agents without a recent heartbeat' : 'Host agents without a recent heartbeat',
-        summary: '',
-        action: { label: '', href: waf ? `${root}/waf` : `${root}/hosts` },
-      }), {
-        id: action.id,
-        label: name,
-        detail: action.message,
-        severity: action.severity,
-        observedAt: action.observed_at,
-        dueAt: null,
-        href: waf ? `${root}/waf/${action.target_id}` : agent?.host_id ? `${root}/hosts/${agent.host_id}` : `${root}/hosts`,
-      });
-    } else if (action.kind === 'configuration') {
-      add('configuration', () => ({
-        key: 'configuration',
-        kind: 'configuration',
-        title: 'Configuration not confirmed by the agent',
-        summary: '',
-        action: { label: '', href: `${root}/waf` },
-      }), {
-        id: action.id,
-        label: name,
-        detail: action.message,
-        severity: action.severity,
-        observedAt: action.observed_at,
-        dueAt: null,
-        href: agent?.kind === 'waf' || !agent ? `${root}/waf/${action.target_id}` : agent.host_id ? `${root}/hosts/${agent.host_id}` : `${root}/hosts`,
-      });
-    } else if (action.kind === 'certificate') {
-      add('certificate', () => ({
-        key: 'certificate',
-        kind: 'certificate',
-        title: 'Agent certificates expired or expiring',
-        summary: '',
-        action: { label: '', href: credentialsHref(root, { filter: 'expiring' }) },
-      }), {
-        id: action.id,
-        label: name,
-        detail: action.message,
-        severity: action.severity,
-        observedAt: action.observed_at,
-        dueAt: action.due_at,
-        href: credentialsHref(root, { credential: action.target_id }),
-      });
-    } else {
-      add(`other:${action.kind}`, () => ({
-        key: `other:${action.kind}`,
-        kind: 'other',
-        title: action.kind.replaceAll('_', ' '),
-        summary: '',
-        action: { label: '', href: root },
-      }), {
-        id: action.id,
-        label: name,
-        detail: action.message,
-        severity: action.severity,
-        observedAt: action.observed_at,
-        dueAt: action.due_at,
-        href: root,
-      });
-    }
+    if (action.kind !== 'incident') addAction(ctx, action);
   }
 
   for (const group of groups.values()) {
