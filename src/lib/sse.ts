@@ -1,6 +1,4 @@
-// ──────────────────────────────────────────────────────────────────────────────
-// SSE Client, real-time streams for the project dashboards
-// ──────────────────────────────────────────────────────────────────────────────
+// SSE client: real-time streams for the project dashboards.
 //
 // Usage (host telemetry):
 //   const sse = createSSEConnection({
@@ -38,7 +36,6 @@
 // code STREAM_REVOKED) and re-checks the session through the API client, so
 // a revoked token ends the session the normal way (401 → login) while a user
 // who only lost this project keeps the session.
-// ──────────────────────────────────────────────────────────────────────────────
 
 import type {
 	ApiError,
@@ -289,24 +286,31 @@ export function createProjectEventStream(options: ProjectEventStreamOptions): SS
 		}, delay);
 	}
 
-	async function connect(): Promise<void> {
-		if (closed) return;
-		const attempt = ++epoch;
-		if (state !== 'reconnecting') setState('connecting');
+	/** A transient failure: report it and retry with backoff. */
+	function retryLater(attempt: number) {
+		onError?.(new Event('error'));
+		scheduleReconnect(attempt);
+	}
 
+	/** A refused ticket or stream request: stop for good, wait the long delay, or retry with backoff. */
+	function refuse(attempt: number, err: SSEFatalError) {
+		if (isFatalStatus(err.status)) {
+			fail(err);
+		} else if (isStreamLimit(err.status, err.code)) {
+			limited(attempt, err);
+		} else {
+			retryLater(attempt);
+		}
+	}
+
+	/** Requests a ticket and opens the stream; null when the attempt ended or was handed to refuse/retryLater. */
+	async function openStream(attempt: number): Promise<Response | null> {
 		const ticket = await createStreamTicket(projectId, stream);
-		if (closed || attempt !== epoch) return;
+		if (closed || attempt !== epoch) return null;
 		if (ticket.error || !ticket.data) {
 			const err: ApiError = ticket.error ?? { kind: 'protocol', error: 'No stream ticket issued' };
-			if (isFatalStatus(err.status)) {
-				fail({ status: err.status, error: err.error, code: err.code });
-			} else if (isStreamLimit(err.status, err.code)) {
-				limited(attempt, { status: err.status, error: err.error, code: err.code });
-			} else {
-				onError?.(new Event('error'));
-				scheduleReconnect(attempt);
-			}
-			return;
+			refuse(attempt, { status: err.status, error: err.error, code: err.code });
+			return null;
 		}
 
 		controller = new AbortController();
@@ -319,39 +323,30 @@ export function createProjectEventStream(options: ProjectEventStreamOptions): SS
 				signal: controller.signal,
 			});
 		} catch {
-			if (closed || attempt !== epoch) return;
-			onError?.(new Event('error'));
-			scheduleReconnect(attempt);
-			return;
+			if (closed || attempt !== epoch) return null;
+			retryLater(attempt);
+			return null;
 		}
 		if (closed || attempt !== epoch) {
 			void res.body?.cancel().catch(() => {});
-			return;
+			return null;
 		}
 		if (!res.ok) {
 			const err = await errorFromResponse(res);
-			if (closed || attempt !== epoch) return;
-			if (isFatalStatus(res.status)) {
-				fail(err);
-			} else if (isStreamLimit(err.status, err.code)) {
-				limited(attempt, err);
-			} else {
-				onError?.(new Event('error'));
-				scheduleReconnect(attempt);
-			}
-			return;
+			if (closed || attempt !== epoch) return null;
+			refuse(attempt, err);
+			return null;
 		}
 		if (!res.body || !res.headers.get('Content-Type')?.includes('text/event-stream')) {
-			onError?.(new Event('error'));
-			scheduleReconnect(attempt);
-			return;
+			retryLater(attempt);
+			return null;
 		}
+		return res;
+	}
 
-		backoffMs = MIN_RECONNECT_MS;
-		closedReason = null;
-		const openedAt = Date.now();
-		setState('open');
-		const reader = res.body.getReader();
+	/** Dispatches frames until the stream ends, the server announces its close or a frame runs away. */
+	async function readFrames(body: ReadableStream<Uint8Array>) {
+		const reader = body.getReader();
 		const decoder = new TextDecoder();
 		let pending = '';
 		try {
@@ -368,7 +363,10 @@ export function createProjectEventStream(options: ProjectEventStreamOptions): SS
 			if (closedReason) void reader.cancel().catch(() => {});
 			reader.releaseLock();
 		}
-		if (closed || attempt !== epoch) return;
+	}
+
+	/** What follows an ended stream: planned renewal, revocation, or a drop to retry. */
+	function afterStream(attempt: number, openedAt: number) {
 		if (closedReason === 'expired') {
 			// Planned end of the stream lifetime: fresh ticket, no backoff
 			// unless the stream closed right after opening (no tight loop).
@@ -388,8 +386,24 @@ export function createProjectEventStream(options: ProjectEventStreamOptions): SS
 			void getMe();
 			return;
 		}
-		onError?.(new Event('error'));
-		scheduleReconnect(attempt);
+		retryLater(attempt);
+	}
+
+	async function connect(): Promise<void> {
+		if (closed) return;
+		const attempt = ++epoch;
+		if (state !== 'reconnecting') setState('connecting');
+
+		const res = await openStream(attempt);
+		if (!res) return;
+
+		backoffMs = MIN_RECONNECT_MS;
+		closedReason = null;
+		const openedAt = Date.now();
+		setState('open');
+		await readFrames(res.body);
+		if (closed || attempt !== epoch) return;
+		afterStream(attempt, openedAt);
 	}
 
 	function stop() {

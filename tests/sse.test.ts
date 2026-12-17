@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import './support/runes';
 import { flushMicrotasks } from './support/runes';
 
-const { parseSSEChunk, createProjectEventStream } = await import('../src/lib/sse');
+const { parseSSEChunk, createProjectEventStream, STREAM_LIMIT_ACCOUNT_MESSAGE, STREAM_LIMIT_MESSAGE } = await import('../src/lib/sse');
 
 type Call = { url: string; method: string; body?: unknown };
 
@@ -172,5 +172,94 @@ describe('createProjectEventStream', () => {
     expect(calls.some((c) => c.url.endsWith('/api/me'))).toBe(true);
     expect(streamCalls()).toHaveLength(1);
     conn.close();
+  });
+
+  test('429 STREAM_LIMIT on the stream request is reported through onLimit and retried later, not an error', async () => {
+    const limits: unknown[] = [];
+    const errors: unknown[] = [];
+    respond = (call) =>
+      call.url.endsWith('/stream-ticket')
+        ? ticketResponse()
+        : json(429, { error: 'too many open waf streams for this project; close an existing one and retry', code: 'STREAM_LIMIT' });
+    const conn = createProjectEventStream({
+      projectId: 'p1',
+      stream: 'waf',
+      events: {},
+      onLimit: (e) => limits.push(e),
+      onError: (e) => errors.push(e),
+    });
+    await settle();
+    expect(conn.state).toBe('reconnecting');
+    expect(limits).toEqual([{ status: 429, error: STREAM_LIMIT_MESSAGE, code: 'STREAM_LIMIT' }]);
+    expect(errors).toHaveLength(0);
+    expect(streamCalls()).toHaveLength(1);
+    conn.close();
+  });
+
+  test('429 STREAM_LIMIT on the ticket request names the account ceiling and opens no stream', async () => {
+    const limits: { error: string }[] = [];
+    respond = () => json(429, { error: 'too many open host streams for this account; close an existing one and retry', code: 'STREAM_LIMIT' });
+    const conn = createProjectEventStream({ projectId: 'p1', stream: 'host', events: {}, onLimit: (e) => limits.push(e) });
+    await settle();
+    expect(conn.state).toBe('reconnecting');
+    expect(limits.map((e) => e.error)).toEqual([STREAM_LIMIT_ACCOUNT_MESSAGE]);
+    expect(streamCalls()).toHaveLength(0);
+    conn.close();
+  });
+
+  test('a stream request that throws is transient', async () => {
+    const errors: unknown[] = [];
+    respond = (call) => {
+      if (call.url.endsWith('/stream-ticket')) return ticketResponse();
+      throw new TypeError('network down');
+    };
+    const conn = createProjectEventStream({ projectId: 'p1', stream: 'waf', events: {}, onError: (e) => errors.push(e) });
+    await settle();
+    expect(conn.state).toBe('reconnecting');
+    expect(errors).toHaveLength(1);
+    conn.close();
+  });
+
+  test('a 200 that is not an event stream is transient', async () => {
+    const errors: unknown[] = [];
+    respond = (call) => (call.url.endsWith('/stream-ticket') ? ticketResponse() : json(200, { hello: 'world' }));
+    const conn = createProjectEventStream({ projectId: 'p1', stream: 'waf', events: {}, onError: (e) => errors.push(e) });
+    await settle();
+    expect(conn.state).toBe('reconnecting');
+    expect(errors).toHaveLength(1);
+    conn.close();
+  });
+
+  test('a stream that ends without stream-closed reports an error and reconnects', async () => {
+    const seen: unknown[] = [];
+    const errors: unknown[] = [];
+    respond = (call) => (call.url.endsWith('/stream-ticket') ? ticketResponse() : eventStream('event: agents\ndata: [1]\n\n'));
+    const conn = createProjectEventStream({ projectId: 'p1', stream: 'waf', events: { agents: (d) => seen.push(d) }, onError: (e) => errors.push(e) });
+    await settle();
+    expect(seen).toEqual([[1]]);
+    expect(errors).toHaveLength(1);
+    expect(conn.state).toBe('reconnecting');
+    conn.close();
+  });
+
+  test('malformed frames and events without a handler are skipped', async () => {
+    const seen: unknown[] = [];
+    respond = (call) =>
+      call.url.endsWith('/stream-ticket')
+        ? ticketResponse()
+        : eventStream('event: agents\ndata: {not json\n\nevent: other\ndata: 1\n\nevent: agents\ndata: [3]\n\n');
+    const conn = createProjectEventStream({ projectId: 'p1', stream: 'waf', events: { agents: (d) => seen.push(d) } });
+    await settle();
+    conn.close();
+    expect(seen).toEqual([[3]]);
+  });
+
+  test('close() before the ticket arrives opens no stream', async () => {
+    respond = (call) => (call.url.endsWith('/stream-ticket') ? ticketResponse() : eventStream(''));
+    const conn = createProjectEventStream({ projectId: 'p1', stream: 'waf', events: {} });
+    conn.close();
+    await settle();
+    expect(streamCalls()).toHaveLength(0);
+    expect(conn.state).toBe('closed');
   });
 });
