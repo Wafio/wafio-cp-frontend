@@ -311,41 +311,36 @@ export function semanticEngineError(key: string): string | null {
 
 // ── Row ⇄ condition conversion ───────────────────────────────────────────────
 
-export function conditionToRow(c: CustomRuleCondition): ConditionRowModel {
-  let fieldType = c.field;
-  let name = '';
-  if (c.field.startsWith('header:')) {
-    fieldType = 'header';
-    name = c.field.slice(7);
-  } else if (c.field.startsWith('query:')) {
-    fieldType = 'query';
-    name = c.field.slice(6);
-  } else if (c.field.startsWith('cookie:')) {
-    fieldType = 'cookie';
-    name = c.field.slice(7);
-  } else if (c.field.startsWith('json:')) {
-    fieldType = 'json_pointer';
-    name = c.field.slice(5);
-  } else if (c.field.startsWith('form:')) {
-    fieldType = 'form';
-    name = c.field.slice(5);
-  } else if (c.field.startsWith('param:')) {
-    fieldType = 'param';
-    name = c.field.slice(6);
-  } else if (c.field.startsWith('multipart:filename:')) {
-    fieldType = 'multipart_filename';
-    name = c.field.slice('multipart:filename:'.length);
-  } else if (c.field === 'multipart:filename') {
-    fieldType = 'multipart_filename';
-  } else if (c.field === 'multipart:content_type') {
-    fieldType = 'multipart_content_type';
-  } else if (c.field.startsWith('multipart:')) {
-    fieldType = 'multipart';
-    name = c.field.slice('multipart:'.length);
-  } else if (!ALL_FIELDS[c.field]) {
-    // Unknown/legacy field, keep raw so it round-trips untouched.
-    fieldType = c.field;
+// Stored field prefixes in match order: `multipart:filename:` must come before the
+// exact `multipart:filename` and the general `multipart:`.
+const FIELD_PREFIXES: [prefix: string, fieldType: string][] = [
+  ['header:', 'header'],
+  ['query:', 'query'],
+  ['cookie:', 'cookie'],
+  ['json:', 'json_pointer'],
+  ['form:', 'form'],
+  ['param:', 'param'],
+  ['multipart:filename:', 'multipart_filename'],
+];
+const NAMELESS_FIELDS = new Map([
+  ['multipart:filename', 'multipart_filename'],
+  ['multipart:content_type', 'multipart_content_type'],
+]);
+
+/** Splits a stored field such as `header:x-id` into the editor's field type and nested name. */
+function splitField(field: string): { fieldType: string; name: string } {
+  for (const [prefix, fieldType] of FIELD_PREFIXES) {
+    if (field.startsWith(prefix)) return { fieldType, name: field.slice(prefix.length) };
   }
+  const nameless = NAMELESS_FIELDS.get(field);
+  if (nameless) return { fieldType: nameless, name: '' };
+  if (field.startsWith('multipart:')) return { fieldType: 'multipart', name: field.slice('multipart:'.length) };
+  // Unknown or legacy fields keep their raw text so they round-trip untouched.
+  return { fieldType: field, name: '' };
+}
+
+export function conditionToRow(c: CustomRuleCondition): ConditionRowModel {
+  const { fieldType, name } = splitField(c.field);
   const legacy = LEGACY_OPERATORS[c.operator];
   return {
     id: newRowId(),
