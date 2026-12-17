@@ -111,7 +111,7 @@ export async function createProject(name: string, description: string) {
   return api<Project>('/api/projects', {
     method: 'POST',
     body: JSON.stringify({ name, description }),
-  },stringFields('id','name'));
+  }, stringFields('id', 'name'));
 }
 
 export async function updateProject(id: string, name: string, description: string) {

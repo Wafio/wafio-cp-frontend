@@ -16,7 +16,7 @@ export function adminListUsers(limit = 100, offset = 0) {
 }
 
 export function adminCreateUser(data: { email: string; name: string; password: string; role: string }) {
-  return api<AdminUser>('/api/admin/users', { method: 'POST', json: data },stringFields('id','email','role'));
+  return api<AdminUser>('/api/admin/users', { method: 'POST', json: data }, stringFields('id', 'email', 'role'));
 }
 
 export function adminUpdateUser(userId: string, data: { name?: string; role?: string }) {

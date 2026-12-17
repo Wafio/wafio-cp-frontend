@@ -100,7 +100,7 @@ export async function listAgentMTLSCredentials(projectId: string, page?: PagePar
 export async function provisionAgentMTLSCredential(projectId: string, name: string, validityDays?: number) {
   return api<AgentMTLSProvisionResponse>(
     `/api/projects/${projectId}/agent-grpc-credentials`,
-    { method: 'POST', body: JSON.stringify({ name, validity_days: validityDays }) },stringFields('client_cert','client_key','ca_cert','fingerprint','valid_until')
+    { method: 'POST', body: JSON.stringify({ name, validity_days: validityDays }) }, stringFields('client_cert', 'client_key', 'ca_cert', 'fingerprint', 'valid_until')
   );
 }
 

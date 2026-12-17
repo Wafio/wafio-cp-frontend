@@ -52,7 +52,7 @@ export function getInviteInfo(token: string) {
 export function createProjectInvite(projectId: string, email: string, role: string) {
   return api<CreatedInvite>(
     `/api/projects/${projectId}/members/invite`,
-    { method: 'POST', body: JSON.stringify({ email, role }) },stringFields('token','invite_url','expires_at')
+    { method: 'POST', body: JSON.stringify({ email, role }) }, stringFields('token', 'invite_url', 'expires_at')
   );
 }
 
