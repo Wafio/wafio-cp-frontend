@@ -107,7 +107,6 @@
     onfilterchange?.(next);
   }
 
-  // ── Removal ───────────────────────────────────────────────────────────
   let pending = $state<AccessRule | null>(null);
   let removing = $state(false);
   let removeError = $state<string | null>(null);

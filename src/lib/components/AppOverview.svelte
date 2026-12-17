@@ -141,7 +141,6 @@
     });
   });
 
-  // ── KPIs ────────────────────────────────────────────────────────────────
   // No summary (still loading, or the request failed): "n/a", never a 0 that
   // reads as "no traffic".
   const count = (value: number | undefined): string => (summary ? formatNumber(value ?? 0, 'compact') : 'n/a');
@@ -197,7 +196,6 @@
     { label: 'WebSocket handshakes rejected', value: count(summary?.ws_handshake_rejected) },
   ]);
 
-  // ── Decision methods ────────────────────────────────────────────────────
   const methods = $derived(decisionMethodSplit(summary));
 
   /** Decisions to review for the Detection quality panel (blocked first). */
@@ -205,7 +203,6 @@
     return feedHref({ action: 'block', category: target.category ?? '' });
   }
 
-  // ── Geography ───────────────────────────────────────────────────────────
   const points = $derived(mappableLocations(geo));
   const countries = $derived(topCountries(geo, 8));
 

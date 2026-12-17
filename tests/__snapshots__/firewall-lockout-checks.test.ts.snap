@@ -1,0 +1,183 @@
+// Bun Snapshot v1, https://bun.sh/docs/test/snapshots
+
+exports[`lockout checks every change in every context 1`] = `
+{
+  "agent offline": {
+    "changes": 3856,
+    "sha256": "aa655321d17aec1fd64fec8c729e804e9f0370c4379d916e03df1b174f35d5f5",
+  },
+  "agent online, nothing configured": {
+    "changes": 3856,
+    "sha256": "4c08b749ca6c3e5a996b8dc15555660dd93cec0e692710a10566d64a34d118c2",
+  },
+  "empty": {
+    "changes": 3430,
+    "sha256": "a91163d2ad35ba90cb4152f1cc491a4f2c0c28ab644822a15763a986453ec7f5",
+  },
+  "ssh and control plane open": {
+    "changes": 3856,
+    "sha256": "58867cbb6938b0d1c51e33e64468099f53a05a3fde3bee4ae9085d19ef42ef7f",
+  },
+  "ssh on another port, expiring rules": {
+    "changes": 3430,
+    "sha256": "3a690b51c4cbb77d1f72cff465477c7dce4bcf3e425e2c65e8713edfffa969d5",
+  },
+  "wildcard blocklist with a v4 escape only": {
+    "changes": 3646,
+    "sha256": "e237e7d889271730d8f0b36d350fcb6534dfb047514ea1dc51d800ef7fe8384d",
+  },
+  "wildcard blocklists": {
+    "changes": 3646,
+    "sha256": "8fd659526070100f2eca7e9222a4853bea4fde5037f7dc151a7b116c2dbbfd91",
+  },
+}
+`;
+
+exports[`lockout checks a spread of changes keeps its text 1`] = `
+{
+  "both deny, enforce": [
+    {
+      "detail": "The agent receives the change within seconds; Configuration delivery on Overview shows when it is applied.",
+      "id": "agent-online",
+      "status": "pass",
+      "title": "Host agent is online",
+    },
+    {
+      "detail": "Replies to connections this host opens and to inbound connections are recognised and let through.",
+      "id": "conntrack",
+      "status": "pass",
+      "title": "Connection tracking is on",
+    },
+    {
+      "detail": "A permanent ingress TCP ALLOW covers the SSH port (22/tcp) and no other rule overrides it.",
+      "id": "ssh-allow",
+      "status": "pass",
+      "title": "SSH stays open",
+    },
+    {
+      "detail": "Allowlisted sources pass before port rules on the ports they cover: all ports, or a scope that includes the SSH port over TCP. 1 entry is scoped to ports and bypass Deny all only on those ports; on other ports, and for ICMP, they meet the normal checks.",
+      "id": "allowlist",
+      "status": "info",
+      "title": "2 permanent allowlist entries keep management access",
+    },
+    {
+      "detail": "Replies to inbound connections (your SSH session included), the agent's own control-plane connection, DHCP client requests and IPv6 neighbour discovery always pass. Everything else outbound needs an egress ALLOW rule.",
+      "id": "egress-exempt",
+      "status": "info",
+      "title": "Replies and the control plane stay open",
+    },
+    {
+      "detail": "A permanent egress ALLOW covers 9090/tcp.",
+      "id": "egress-control-plane",
+      "status": "pass",
+      "title": "Control-plane port allowed",
+    },
+    {
+      "detail": "A permanent egress ALLOW covers 53/udp.",
+      "id": "egress-dns",
+      "status": "pass",
+      "title": "DNS stays reachable",
+    },
+    {
+      "detail": "9090/tcp, 53/udp, 443/tcp.",
+      "id": "egress-allow",
+      "status": "info",
+      "title": "Outbound ports that stay open",
+    },
+    {
+      "detail": "Counted in monitor-only mode since the agent started. Review Top sources of dropped traffic and Live packet events to confirm none of it is your own traffic.",
+      "fix": "overview",
+      "id": "would-drop",
+      "status": "warn",
+      "title": "12 packets would have been dropped",
+    },
+    {
+      "detail": "blocklist (4 entries), geo-blocking (2 countries), egress blocklist (1 entry), port rules (4 rules).",
+      "id": "impact",
+      "status": "info",
+      "title": "Rules that start dropping",
+    },
+  ],
+  "conntrack off": [
+    {
+      "detail": "The agent receives the change within seconds; Configuration delivery on Overview shows when it is applied.",
+      "id": "agent-online",
+      "status": "pass",
+      "title": "Host agent is online",
+    },
+    {
+      "detail": "Ingress deny all cannot be used while it is off.",
+      "id": "conntrack-off",
+      "status": "info",
+      "title": "Connection tracking turns off",
+    },
+  ],
+  "disable": [
+    {
+      "detail": "The agent receives the change within seconds; Configuration delivery on Overview shows when it is applied.",
+      "id": "agent-online",
+      "status": "pass",
+      "title": "Host agent is online",
+    },
+    {
+      "detail": "blocklist (4 entries), geo-blocking (2 countries), egress blocklist (1 entry), port rules (4 rules) stop filtering traffic on this host.",
+      "id": "impact",
+      "status": "warn",
+      "title": "Protection stops",
+    },
+  ],
+  "enforce": [
+    {
+      "detail": "The agent receives the change within seconds; Configuration delivery on Overview shows when it is applied.",
+      "id": "agent-online",
+      "status": "pass",
+      "title": "Host agent is online",
+    },
+    {
+      "detail": "Counted in monitor-only mode since the agent started. Review Top sources of dropped traffic and Live packet events to confirm none of it is your own traffic.",
+      "fix": "overview",
+      "id": "would-drop",
+      "status": "warn",
+      "title": "12 packets would have been dropped",
+    },
+    {
+      "detail": "blocklist (4 entries), geo-blocking (2 countries), egress blocklist (1 entry), port rules (4 rules).",
+      "id": "impact",
+      "status": "info",
+      "title": "Rules that start dropping",
+    },
+  ],
+  "ingress deny": [
+    {
+      "detail": "The agent receives the change within seconds; Configuration delivery on Overview shows when it is applied.",
+      "id": "agent-online",
+      "status": "pass",
+      "title": "Host agent is online",
+    },
+    {
+      "detail": "Replies to connections this host opens and to inbound connections are recognised and let through.",
+      "id": "conntrack",
+      "status": "pass",
+      "title": "Connection tracking is on",
+    },
+    {
+      "detail": "A permanent ingress TCP ALLOW covers the SSH port (22/tcp) and no other rule overrides it.",
+      "id": "ssh-allow",
+      "status": "pass",
+      "title": "SSH stays open",
+    },
+    {
+      "detail": "Allowlisted sources pass before port rules on the ports they cover: all ports, or a scope that includes the SSH port over TCP. 1 entry is scoped to ports and bypass Deny all only on those ports; on other ports, and for ICMP, they meet the normal checks.",
+      "id": "allowlist",
+      "status": "info",
+      "title": "2 permanent allowlist entries keep management access",
+    },
+    {
+      "detail": "Deny all is logged, not enforced, until you switch to Enforce.",
+      "id": "monitor-only",
+      "status": "info",
+      "title": "Monitor-only mode",
+    },
+  ],
+}
+`;

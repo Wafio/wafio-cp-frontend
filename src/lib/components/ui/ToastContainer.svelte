@@ -28,7 +28,7 @@
 
   const visible = $derived($toast.slice(-MAX_VISIBLE));
 
-  // ── Announcements: one permanent region, new toasts only ──
+  // Announcements: one permanent region, new toasts only
   let announcement = $state('');
   const announced = new Set<string>();
   $effect(() => {

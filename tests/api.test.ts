@@ -112,3 +112,27 @@ test('deleteProjectAgent targets the project route and passes force', async () =
     ['/api/projects/p1/agents/a1?force=1', 'DELETE'],
   ]);
 });
+
+test('an HTTP failure carries every typed field the server adds', async () => {
+  const body = {
+    error: 'Agent too old', code: 'AGENT_TOO_OLD', detail: 'upgrade', hint: 'force it', retry_after_seconds: 7,
+    forbidden: ['exec', 3, 'fork'], host_ids: ['h1', null, 'h2'], matched: 12, field: 'port', reason: 'bad_pem', host: 'a.example.test',
+    retry_after: 30, feature: 'cache', agent: 'edge-1', parts: ['cache', {}, 'redirects'],
+  };
+  globalThis.fetch = (() => Promise.resolve(Response.json(body, { status: 409 }))) as unknown as typeof fetch;
+  expect((await api('/test')).error).toEqual({
+    kind: 'http', status: 409, error: 'Agent too old', code: 'AGENT_TOO_OLD', detail: 'upgrade', hint: 'force it', retry_after_seconds: 7,
+    forbidden: ['exec', 'fork'], host_ids: ['h1', 'h2'], matched: 12, field: 'port', reason: 'bad_pem', host: 'a.example.test',
+    retry_after: 30, feature: 'cache', agent: 'edge-1', parts: ['cache', 'redirects'],
+  });
+});
+
+test('an HTTP failure drops fields of the wrong type and falls back to the Retry-After header', async () => {
+  const body = { error: 5, code: 4, hint: 1, retry_after_seconds: 'soon', forbidden: 'x', host_ids: {}, matched: '3', field: 1, reason: 2, host: 3, retry_after: '9', feature: 4, agent: 5, parts: 'p' };
+  globalThis.fetch = (() => Promise.resolve(Response.json(body, { status: 429, headers: { 'Retry-After': '12' } }))) as unknown as typeof fetch;
+  expect((await api('/test')).error).toEqual({
+    kind: 'http', status: 429, error: 'Request failed', code: undefined, detail: undefined, hint: undefined, retry_after_seconds: 12,
+    forbidden: undefined, host_ids: undefined, matched: undefined, field: undefined, reason: undefined, host: undefined,
+    retry_after: undefined, feature: undefined, agent: undefined, parts: undefined,
+  });
+});

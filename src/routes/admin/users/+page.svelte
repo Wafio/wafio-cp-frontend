@@ -26,7 +26,6 @@
   import { toast } from '#lib/stores/toast.js';
   import { addMemberError } from '#lib/member-errors.js';
 
-  // ── List ──
   let users: AdminUser[] = $state([]);
   let projects: { id: string; name: string }[] = $state([]);
   const projectOptions = $derived([{ value: '', label: 'No project' }, ...projects.map((p) => ({ value: p.id, label: p.name }))]);
@@ -46,7 +45,6 @@
   let error = $state('');
   let projectsError = $state('');
 
-  // ── Create ──
   let showCreate = $state(false);
   let createEmail = $state('');
   let createName = $state('');
@@ -60,7 +58,6 @@
   // does not create the user twice.
   let createdUserId = $state('');
 
-  // ── Edit ──
   let showEdit = $state(false);
   let editUser: AdminUser | null = $state(null);
   let editName = $state('');
@@ -68,7 +65,6 @@
   let editLoading = $state(false);
   let editError = $state('');
 
-  // ── Reset password ──
   let showReset = $state(false);
   let resetUser: AdminUser | null = $state(null);
   let resetPassword = $state('');
@@ -81,7 +77,7 @@
   let resetModal = $state<ReturnType<typeof Modal>>();
   const editDirty = $derived(editUser !== null && (editName !== editUser.name || editRole !== editUser.role));
 
-  // ── Delete (typed confirmation) ──
+  // Delete (typed confirmation)
   let deleteTarget: AdminUser | null = $state(null);
   let deleteLoading = $state(false);
 

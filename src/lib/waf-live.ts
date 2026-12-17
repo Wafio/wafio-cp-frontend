@@ -7,8 +7,6 @@
  * - the `/waf/stream` "agents" payload merged into the inventory.
  */
 
-// ── Decision-feed filter ────────────────────────────────────────────────────
-
 import type { ReadonlyURLSearchParams } from '$app/state';
 
 export type FeedAction = '' | 'block' | 'log' | 'monitor' | 'allow';
@@ -103,7 +101,7 @@ export function isWSDecision(d: { method?: string; match_source?: string }): boo
   return d.method === 'WEBSOCKET' || (d.match_source ?? '').startsWith('ws:');
 }
 
-// ── WAF agent inventory stream (/waf/stream "agents") ─────────────────────
+// WAF agent inventory stream (/waf/stream "agents")
 
 export interface WAFAgentStatus {
   id: string;

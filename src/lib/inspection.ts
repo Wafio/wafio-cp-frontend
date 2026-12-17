@@ -37,8 +37,6 @@ export function inspectionFlagsToSave(off: boolean): { inspection_off?: true } {
 /** The stored keys of the switch. A save removes all of them first, then writes `inspectionFlagsToSave`. */
 export const INSPECTION_KEYS = ['inspection_off', 'disable_semantic', 'disable_rule_based'] as const;
 
-// ── Texts ───────────────────────────────────────────────────────────────────
-
 export const NOT_CHECKED = 'Requests are not checked for attacks.';
 
 /** What a policy form edits: one application or the project defaults. */
@@ -75,8 +73,6 @@ export const TUNING_INSPECTION_OFF_TEXT =
 
 /** Hint of a skip list that names every detection engine. */
 export const SKIP_ALL_ENGINES_TEXT = 'Inspection off for matched requests. They are not checked for attacks.';
-
-// ── Script rules ────────────────────────────────────────────────────────────
 
 /** Warning when the agent cannot run script rules; false only, anything else is unknown and says nothing. */
 export function scriptRulesWarning(scriptRules: boolean | null | undefined, scope: 'app' | 'agent'): string | null {

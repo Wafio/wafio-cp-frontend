@@ -75,7 +75,6 @@
   const DEFAULT_COMPRESSION: AppCompression = { enabled: false, min_bytes: 1024 };
   const DEFAULT_FILES: AppStaticFiles = { enabled: false, root: '', missing: 'app', max_age_s: 0 };
 
-  // ── Data ────────────────────────────────────────────────────────────────
   const delivery = $derived(feed.state);
   const agent = $derived(delivery?.agent ?? null);
   const agentName = $derived(agent?.name ?? '');
@@ -110,7 +109,7 @@
     });
   });
 
-  // ── Checks and what the form shows ──────────────────────────────────────
+  // Checks and what the form shows
   let busy = $state<'compression' | 'files' | null>(null);
   let attempted = $state<{ compression: boolean; files: boolean }>({ compression: false, files: false });
   let touched = $state<Partial<Record<CompressionField | StaticFilesField, boolean>>>({});
@@ -149,7 +148,7 @@
   const missingError = $derived(shown('missing', 'files'));
   const maxAgeError = $derived(shown('max_age_s', 'files'));
 
-  // ── The line under each part ────────────────────────────────────────────
+  // The line under each part
   const view = $derived({ delivery, now: feed.now, waitingSince: feed.waitingSince, quiet: ['unassigned'] as const });
   const compressionLine = $derived(partLine({ ...view, part: 'compression', inUse: storedCompression.enabled }));
   const filesLine = $derived(partLine({ ...view, part: 'static_files', inUse: storedFiles.enabled, folder: storedFiles.root }));
@@ -164,7 +163,6 @@
   // A folder whose path passes a name the agent never serves is refused by the check outside /home; the note says which name, and is the only word for a folder under /home.
   const folderNote = $derived(folderNotes(files.root, rootError));
 
-  // ── Saving ──────────────────────────────────────────────────────────────
   function touch(field: CompressionField | StaticFilesField) {
     touched[field] = true;
   }

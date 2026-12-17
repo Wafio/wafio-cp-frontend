@@ -15,7 +15,7 @@ export function mergeWafRules(original: Record<string, any>, edited: Record<stri
   return result;
 }
 
-// ── Path exception detection tuning ─────────────────────────────────────────
+// Path exception detection tuning
 // Form-model shape for the per-path `tuning` object on path_exceptions entries.
 // Mirrors the backend contract: effect carries the skip list and `action: "log"`
 // (logOnly here). The effect always applies to the whole request, so the saved

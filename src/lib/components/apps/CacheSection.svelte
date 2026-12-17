@@ -90,7 +90,6 @@
     rules: [],
   };
 
-  // ── Data ────────────────────────────────────────────────────────────────
   const delivery = $derived(feed.state);
   const agent = $derived(delivery?.agent ?? null);
   const agentName = $derived(agent?.name ?? '');
@@ -112,7 +111,7 @@
     });
   });
 
-  // ── Checks and what the form shows ──────────────────────────────────────
+  // Checks and what the form shows
   let busy = $state(false);
   let attempted = $state(false);
   let touched = $state<Record<string, boolean>>({});
@@ -162,7 +161,7 @@
   const objectError = $derived(shown('max_object_bytes'));
   const rulesError = $derived(shown('rules'));
 
-  // ── The line under the part, the numbers, the lock ──────────────────────
+  // The line under the part, the numbers, the lock
   const line = $derived(partLine({ delivery, now: feed.now, waitingSince: feed.waitingSince, quiet: ['unassigned'], part: 'cache', inUse: stored.enabled }));
   // An agent that is too old cannot be switched on and its settings cannot change, but a cache that is on can be turned off.
   const old = $derived(tooOld(delivery, 'cache'));
@@ -175,7 +174,6 @@
   const folderOn = $derived(delivery?.static_files.enabled === true);
   const note = $derived(busy ? 'Saving…' : formDirty ? 'Unsaved changes' : '');
 
-  // ── Rules ───────────────────────────────────────────────────────────────
   const ACTIONS = [
     { value: 'cache' as const, label: 'Keep for a time' },
     { value: 'bypass' as const, label: 'Never keep' },
@@ -201,7 +199,6 @@
     addEl?.querySelector('button')?.focus();
   }
 
-  // ── Saving ──────────────────────────────────────────────────────────────
   function refused(error: ApiError | undefined) {
     const refusal = classifyCacheRefusal(error);
     if (refusal.kind === 'field') {
@@ -268,7 +265,6 @@
   const question = $derived(current ?? lastText);
   const questionKey = $derived(current ? `${current.title}` : 'none');
 
-  // ── Removing copies ─────────────────────────────────────────────────────
   const SCOPES: { value: PurgeScope; label: string }[] = [
     { value: 'url', label: 'One address' },
     { value: 'prefix', label: 'Everything under a path' },

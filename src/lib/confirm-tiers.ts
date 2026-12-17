@@ -114,7 +114,6 @@ export function typedConfirmationMatches(input: string | null | undefined, expec
   return phrase.length > 0 && (input ?? '').trim() === phrase;
 }
 
-// ── Change-based tiers ─────────────────────────────────────────────────────
 // Some saves are only dangerous for particular transitions. These helpers
 // map a before/after pair to the strictest tier the change requires.
 

@@ -23,7 +23,7 @@ export const formatSize = (bytes: number | null | undefined): string => formatBy
  */
 export const noBreak = (text: string): string => text.replace(/ /g, '\u00a0').replace(/–/g, '\u2060–\u2060');
 
-// ── Alert (banner + header indicator) ──────────────────────────────────────
+// Alert (banner + header indicator)
 
 /** warning or critical: something to show. ok / none: nothing. */
 export function alertVisible(alert: Pick<StorageAlert, 'level'> | null | undefined): boolean {
@@ -84,8 +84,6 @@ export function alertFromDatabase(db: StorageDatabase): StorageAlert {
   };
 }
 
-// ── Database section ───────────────────────────────────────────────────────
-
 export function growthSourceNote(source: StorageDatabase['growth_source'] | string): string {
   if (source === 'chunks') return 'estimated from recent chunks';
   if (source === 'observed') return 'observed since the control plane started';
@@ -129,8 +127,6 @@ export function parseBudget(value: string): { value: number | null; error?: stri
   }
   return { value: n };
 }
-
-// ── Retention table ────────────────────────────────────────────────────────
 
 export const MODE_LABELS: Record<string, string> = {
   policy: 'TimescaleDB policy',

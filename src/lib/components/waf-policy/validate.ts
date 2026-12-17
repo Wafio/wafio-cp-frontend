@@ -112,13 +112,10 @@ function badPattern(entries: string[]): string | undefined {
   });
 }
 
-export function validatePolicy(draft: PolicyDraft, ctx: ValidationContext = {}): PolicyIssue[] {
-  const issues: PolicyIssue[] = [];
-  const add = (path: string, section: SectionId, message: string | null | undefined, group?: PolicyIssue['group']) => {
-    if (message) issues.push({ path, id: fieldId(path), section, message, ...(group ? { group } : {}) });
-  };
+type AddIssue = (path: string, section: SectionId, message: string | null | undefined, group?: PolicyIssue['group']) => void;
 
-  // ── Protection: engine sensitivity. An empty threshold is the default. ──
+/** Engine sensitivity: an empty threshold is the default. */
+function sensitivityIssues(draft: PolicyDraft, add: AddIssue) {
   for (const meta of SENSITIVITY_ENGINES) {
     const s = draft.semantic[meta.key];
     const blockError = optionalNumRange(s.block, 0, 100, `${meta.label}: block threshold`);
@@ -131,8 +128,9 @@ export function validatePolicy(draft: PolicyDraft, ctx: ValidationContext = {}):
       add(`semantic.${meta.key}.soft`, 'protection', `${meta.label}: soft threshold must not exceed the block threshold.`, 'sensitivity');
     }
   }
+}
 
-  // ── Access ──
+function accessIssues(draft: PolicyDraft, ctx: ValidationContext, add: AddIssue) {
   const ipList = (path: 'allowIps' | 'blockIps', label: string) => {
     const bad = firstInvalid(splitLines(draft.geo[path], { commas: true }), (entry) => isIPOrCIDR(entry));
     add(`geo.${path}`, 'access', bad !== undefined ? `${label}: "${bad}" is not an IP address or CIDR range (e.g. 203.0.113.7, 10.0.0.0/8, 2001:db8::/32).` : null);
@@ -148,12 +146,15 @@ export function validatePolicy(draft: PolicyDraft, ctx: ValidationContext = {}):
   };
   countries('allowCountries', 'Allowed countries');
   countries('blockCountries', 'Blocked countries');
+}
 
-  // ── SSRF ──
+function ssrfIssues(draft: PolicyDraft, add: AddIssue) {
   const badHost = firstInvalid(splitLines(draft.ssrf.list, { comments: true }), (entry) => !/\s/.test(entry));
   add('ssrf.list', 'ssrf', badHost !== undefined ? `SSRF blocklist: "${badHost}" must be one host, .suffix or IP per line.` : null);
+}
 
-  // ── Rate limits (block_policy is validated by the server even when disabled) ──
+/** block_policy is validated by the server even when disabled. */
+function rateLimitIssues(draft: PolicyDraft, add: AddIssue) {
   add('blockPolicy.afterN', 'rate-limits', intRange(draft.blockPolicy.afterN, 1, 999, 'Block after'));
   add('blockPolicy.durationSec', 'rate-limits', intRange(draft.blockPolicy.durationSec, 1, 604800, 'Block duration'));
   add('blockPolicy.keyFields', 'rate-limits', keyFieldError(draft.blockPolicy.keyFields, 'Client key'));
@@ -167,8 +168,10 @@ export function validatePolicy(draft: PolicyDraft, ctx: ValidationContext = {}):
   // The server checks flood allow_ips even when the flood limit is off.
   const badExempt = firstInvalid(splitLines(draft.flood.allowIps, { commas: true }), (entry) => isIPOrCIDR(entry));
   add('flood.allowIps', 'rate-limits', badExempt !== undefined ? `Exempt clients: "${badExempt}" is not an IP address or CIDR range (e.g. 203.0.113.7, 10.0.0.0/8, 2001:db8::/32).` : null);
+}
 
-  // ── Bots (bot_protection is validated by the server whenever present) ──
+/** bot_protection is validated by the server whenever present. */
+function botIssues(draft: PolicyDraft, add: AddIssue) {
   add('bot.baseScore', 'bots', intRange(draft.bot.baseScore, 0, 999, 'Bot score'));
   // The threshold is only shown in Score mode, so only that mode checks it.
   if (draft.bot.mode === 'score') add('bot.scoreThreshold', 'bots', intRange(draft.bot.scoreThreshold, 1, 9999, 'Score threshold'));
@@ -176,8 +179,9 @@ export function validatePolicy(draft: PolicyDraft, ctx: ValidationContext = {}):
     const bad = badPattern(splitLines(draft.bot[path]));
     add(`bot.${path}`, 'bots', bad !== undefined ? `${label}: "${bad}" is not a valid regular expression; the agent would ignore the whole list.` : null);
   }
+}
 
-  // ── Challenge ──
+function challengeIssues(draft: PolicyDraft, add: AddIssue) {
   const c = draft.challenge;
   if (c.enabled) {
     if (c.type === 'turnstile' || c.type === 'hcaptcha') {
@@ -187,8 +191,9 @@ export function validatePolicy(draft: PolicyDraft, ctx: ValidationContext = {}):
     }
     add('challenge.cookieTTL', 'challenge', intRange(c.cookieTTL, 60, 86400, 'Cookie lifetime'));
   }
+}
 
-  // ── Uploads and body limits ──
+function uploadIssues(draft: PolicyDraft, add: AddIssue) {
   if (draft.bodyLimit !== null) {
     add('bodyLimit', 'uploads', intRange(draft.bodyLimit, 1, MAX_BODY_BYTES, 'Request body limit') ? 'Request body limit must be between 1 byte and 1 GiB, or empty for no limit.' : null);
   }
@@ -199,31 +204,34 @@ export function validatePolicy(draft: PolicyDraft, ctx: ValidationContext = {}):
       add(`contentScan.${path}`, 'uploads', bad !== undefined ? `${label}: "${bad}" is not a SHA-256 hash (64 hexadecimal characters).` : null);
     }
   }
+}
 
-  // ── WebSocket (app override only) ──
-  if (ctx.includeWebSocket) {
-    const w = draft.websocket;
-    const origins = splitLines(w.origins);
-    const originError = validateWebSocketConfig({
-      enabled: w.enabled,
-      origin_check: { enabled: w.originCheck, allowed_origins: origins },
-      limits: { max_text_bytes: 0, max_binary_bytes: 0, max_messages_per_min: 0 },
-      scan_server_frames: w.scanServerFrames,
-      scan_binary_hashes: w.scanBinaryHashes
-    });
-    add('websocket.origins', 'websocket', originError);
-    // Empty = 0 = agent default.
-    for (const [key, label] of [['maxTextBytes', 'Maximum text message'], ['maxBinaryBytes', 'Maximum binary message'], ['maxMessagesPerMin', 'Messages per minute']] as const) {
-      if (w[key] !== null) add(`websocket.${key}`, 'websocket', intRange(w[key], 0, Number.MAX_SAFE_INTEGER, label));
-    }
+/** App override only. */
+function webSocketIssues(draft: PolicyDraft, add: AddIssue) {
+  const w = draft.websocket;
+  const origins = splitLines(w.origins);
+  const originError = validateWebSocketConfig({
+    enabled: w.enabled,
+    origin_check: { enabled: w.originCheck, allowed_origins: origins },
+    limits: { max_text_bytes: 0, max_binary_bytes: 0, max_messages_per_min: 0 },
+    scan_server_frames: w.scanServerFrames,
+    scan_binary_hashes: w.scanBinaryHashes
+  });
+  add('websocket.origins', 'websocket', originError);
+  // Empty = 0 = agent default.
+  for (const [key, label] of [['maxTextBytes', 'Maximum text message'], ['maxBinaryBytes', 'Maximum binary message'], ['maxMessagesPerMin', 'Messages per minute']] as const) {
+    if (w[key] !== null) add(`websocket.${key}`, 'websocket', intRange(w[key], 0, Number.MAX_SAFE_INTEGER, label));
   }
+}
 
-  // ── Integrations (the server checks a non-empty URL even when SIEM is off) ──
+/** The server checks a non-empty URL even when SIEM is off. */
+function integrationIssues(draft: PolicyDraft, add: AddIssue) {
   const url = draft.siem.webhookUrl.trim();
   if (draft.siem.enabled && !url) add('siem.webhookUrl', 'integrations', 'Webhook URL is required while SIEM delivery is on.');
   else if (url && !isURL(url)) add('siem.webhookUrl', 'integrations', 'Webhook URL must be an http or https address without credentials.');
+}
 
-  // ── Path rules ──
+function pathRulesIssues(draft: PolicyDraft, issues: PolicyIssue[], add: AddIssue) {
   if (draft.pathRules.length > 50) add('pathRules', 'path-rules', `At most 50 rule paths are allowed (${draft.pathRules.length} configured).`);
   draft.pathRules.forEach((rule, index) => {
     const problems = validatePathRule(rule);
@@ -236,7 +244,23 @@ export function validatePolicy(draft: PolicyDraft, ctx: ValidationContext = {}):
       });
     }
   });
+}
 
+export function validatePolicy(draft: PolicyDraft, ctx: ValidationContext = {}): PolicyIssue[] {
+  const issues: PolicyIssue[] = [];
+  const add: AddIssue = (path, section, message, group) => {
+    if (message) issues.push({ path, id: fieldId(path), section, message, ...(group ? { group } : {}) });
+  };
+  sensitivityIssues(draft, add);
+  accessIssues(draft, ctx, add);
+  ssrfIssues(draft, add);
+  rateLimitIssues(draft, add);
+  botIssues(draft, add);
+  challengeIssues(draft, add);
+  uploadIssues(draft, add);
+  if (ctx.includeWebSocket) webSocketIssues(draft, add);
+  integrationIssues(draft, add);
+  pathRulesIssues(draft, issues, add);
   return issues;
 }
 
@@ -248,12 +272,9 @@ export interface PathRuleIssue {
   message: string;
 }
 
-/** Validation of one rule path (editor dialog and save). */
-export function validatePathRule(rule: PathRuleDraft): PathRuleIssue[] {
-  const issues: PathRuleIssue[] = [];
-  const add = (path: string, tab: PathRuleIssue['tab'], message: string | null | undefined) => {
-    if (message) issues.push({ path, tab, message });
-  };
+type AddPathIssue = (path: string, tab: PathRuleIssue['tab'], message: string | null | undefined) => void;
+
+function pathTextIssues(rule: PathRuleDraft, add: AddPathIssue) {
   const path = rule.path.trim();
   if (!path) add('path', 'path', 'Path is required.');
   else if (path.length > 500) add('path', 'path', 'Path must be at most 500 characters.');
@@ -266,12 +287,15 @@ export function validatePathRule(rule: PathRuleDraft): PathRuleIssue[] {
     }
   }
   if (rule.comment.trim().length > 200) add('comment', 'path', 'Comment must be at most 200 characters.');
+}
 
-  const t = rule.tuning;
-  const badEngine = t.effect.skip_semantic.find((engine) => engine !== '*' && !TUNING_ENGINES.includes(engine));
+function pathInspectionIssues(rule: PathRuleDraft, add: AddPathIssue) {
+  const badEngine = rule.tuning.effect.skip_semantic.find((engine) => engine !== '*' && !TUNING_ENGINES.includes(engine));
   add('tuning', 'inspection', badEngine !== undefined ? `Skip semantic entry "${badEngine}" is not a known engine.` : null);
+}
 
-  // Only the thresholds of a threshold engine are edited on a path.
+/** Only the thresholds of a threshold engine are edited on a path. */
+function pathSensitivityIssues(rule: PathRuleDraft, add: AddPathIssue) {
   for (const [key, ov] of Object.entries(rule.semanticOverride) as [SemanticKey, NonNullable<PathRuleDraft['semanticOverride'][SemanticKey]>][]) {
     const meta = semanticMeta(key);
     if (meta.switchOnly) continue;
@@ -285,7 +309,9 @@ export function validatePathRule(rule: PathRuleDraft): PathRuleIssue[] {
       add(`semanticOverride.${key}.soft`, 'sensitivity', `${meta.label}: soft threshold must not exceed the block threshold.`);
     }
   }
+}
 
+function pathAccessIssues(rule: PathRuleDraft, add: AddPathIssue) {
   if (rule.ipRules) {
     const ips = splitLines(rule.ipRules.ips, { commas: true });
     if (!ips.length) add('ipRules.ips', 'access', 'Add at least one IP address or CIDR range, or turn IP access control off.');
@@ -296,6 +322,9 @@ export function validatePathRule(rule: PathRuleDraft): PathRuleIssue[] {
     add('block.status', 'access', intRange(rule.block.status, 400, 599, 'Status code'));
     if (rule.block.message.trim().length > 200) add('block.message', 'access', 'Message must be at most 200 characters.');
   }
+}
+
+function pathLimitIssues(rule: PathRuleDraft, add: AddPathIssue) {
   if (rule.rateLimit) {
     add('rateLimit.maxRequests', 'limits', intRange(rule.rateLimit.maxRequests, 1, 1_000_000, 'Maximum requests'));
     add('rateLimit.windowSec', 'limits', intRange(rule.rateLimit.windowSec, 1, 86400, 'Window'));
@@ -303,15 +332,20 @@ export function validatePathRule(rule: PathRuleDraft): PathRuleIssue[] {
   if (rule.bodySizeLimit !== null && !(isInt(rule.bodySizeLimit) && rule.bodySizeLimit >= 0)) {
     add('bodySizeLimit', 'limits', 'Body size limit must be a whole number of bytes.');
   }
+}
+
+function pathLoginIssues(rule: PathRuleDraft, add: AddPathIssue) {
   const lp = rule.loginProtection;
-  if (lp) {
-    add('loginProtection.maxAttempts', 'login', intRange(lp.maxAttempts, 1, 1_000_000, 'Maximum attempts'));
-    add('loginProtection.windowSec', 'login', intRange(lp.windowSec, 1, 86400 * 7, 'Window'));
-    add('loginProtection.lockoutSec', 'login', intRange(lp.lockoutSec, 0, 86400 * 30, 'Lockout'));
-    if (!lp.byIp && !lp.byUserAgent && !lp.identifierField.trim()) {
-      add('loginProtection.byIp', 'login', 'Track attempts by client IP, User-Agent or a body field.');
-    }
+  if (!lp) return;
+  add('loginProtection.maxAttempts', 'login', intRange(lp.maxAttempts, 1, 1_000_000, 'Maximum attempts'));
+  add('loginProtection.windowSec', 'login', intRange(lp.windowSec, 1, 86400 * 7, 'Window'));
+  add('loginProtection.lockoutSec', 'login', intRange(lp.lockoutSec, 0, 86400 * 30, 'Lockout'));
+  if (!lp.byIp && !lp.byUserAgent && !lp.identifierField.trim()) {
+    add('loginProtection.byIp', 'login', 'Track attempts by client IP, User-Agent or a body field.');
   }
+}
+
+function pathFieldIssues(rule: PathRuleDraft, add: AddPathIssue) {
   rule.fieldRules.forEach((fr, index) => {
     const label = `Field rule ${fr.field.trim() || index + 1}`;
     if (!fr.field.trim()) add(`fieldRules.${index}.field`, 'fields', `Field rule ${index + 1}: field name is required.`);
@@ -329,5 +363,20 @@ export function validatePathRule(rule: PathRuleDraft): PathRuleIssue[] {
     if (!rfr.field.trim()) add(`responseFieldRules.${index}.field`, 'fields', `Response field ${index + 1}: field path is required.`);
     if (!isAES256Key(rfr.aesKey)) add(`responseFieldRules.${index}.aesKey`, 'fields', `Response field ${rfr.field.trim() || index + 1}: the AES-256 key must be exactly 64 hexadecimal characters.`);
   });
+}
+
+/** Validation of one rule path (editor dialog and save). */
+export function validatePathRule(rule: PathRuleDraft): PathRuleIssue[] {
+  const issues: PathRuleIssue[] = [];
+  const add: AddPathIssue = (path, tab, message) => {
+    if (message) issues.push({ path, tab, message });
+  };
+  pathTextIssues(rule, add);
+  pathInspectionIssues(rule, add);
+  pathSensitivityIssues(rule, add);
+  pathAccessIssues(rule, add);
+  pathLimitIssues(rule, add);
+  pathLoginIssues(rule, add);
+  pathFieldIssues(rule, add);
   return issues;
 }

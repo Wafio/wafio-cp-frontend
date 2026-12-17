@@ -177,6 +177,102 @@ function impactSummary(ctx: LockoutContext): string {
   return parts.join(', ');
 }
 
+function agentChecks(agentOnline: boolean | null | undefined): LockoutCheck[] {
+  if (agentOnline === false) {
+    return [{
+      id: 'agent-offline',
+      status: 'warn',
+      title: 'Host agent is offline',
+      detail: 'The change is stored and reaches the host when its agent reconnects. This page cannot confirm when it takes effect.',
+    }];
+  }
+  if (agentOnline === true) {
+    return [{
+      id: 'agent-online',
+      status: 'pass',
+      title: 'Host agent is online',
+      detail: 'The agent receives the change within seconds; Configuration delivery on Overview shows when it is applied.',
+    }];
+  }
+  return [];
+}
+
+function conntrackCheck(next: FirewallState, why: string): LockoutCheck {
+  return next.enable_conntrack
+    ? { id: 'conntrack', status: 'pass', title: 'Connection tracking is on', detail: 'Replies to connections this host opens and to inbound connections are recognised and let through.' }
+    : { id: 'conntrack', status: 'fail', title: 'Connection tracking is off', detail: `${why} requires connection tracking: without it the replies would be dropped. Turn it on in Settings first.`, fix: 'settings' };
+}
+
+/** What ingress Deny all needs: an SSH rule that always holds and an allowlist entry that keeps management access. */
+function ingressDenyChecks(ctx: LockoutContext, now: number): LockoutCheck[] {
+  const checks: LockoutCheck[] = [];
+  const allowlist = (ctx.allowlist ?? []).filter((entry) => !isExpired(entry.expires_at, now));
+  const permanentAllowlist = allowlist.filter((entry) => !entry.expires_at);
+  const reported = (ctx.sshPorts ?? []).length > 0;
+  const ports = guardedSSHPorts(ctx.sshPorts);
+  const portText = ports.map((p) => `${p}/tcp`).join(', ');
+  checks.push(
+    sshAllowed(ctx.portRules, ctx.sshPorts, now)
+      ? { id: 'ssh-allow', status: 'pass', title: 'SSH stays open', detail: `A permanent ingress TCP ALLOW covers the SSH port (${portText}) and no other rule overrides it.` }
+      : { id: 'ssh-allow', status: 'fail', title: 'SSH port is not always allowed', detail: `Add a permanent ingress ALLOW rule for ${portText} (TCP, or any protocol) in Access rules first. An expiring rule, or an expiring DROP on the same port, does not count. The control plane refuses the change otherwise (SSH_ALLOW_REQUIRED).`, fix: 'rules' },
+  );
+  if (!reported) {
+    checks.push({ id: 'ssh-assumed', status: 'warn', title: 'SSH port assumed to be 22', detail: 'The host agent reported no sshd listener (socket-activated sshd, dropbear or a separate PID namespace), so 22/tcp is guarded. Make sure your real management port is allowed too.' });
+  }
+  const escapes = permanentAllowlist.filter((entry) => isLockoutEscape(entry, ctx.sshPorts));
+  const scoped = allowlist.filter((entry) => (entry.ports ?? []).length > 0).length;
+  const scopedNote = scoped ? ` ${plural(scoped, 'entry is', 'entries are')} scoped to ports and bypass Deny all only on those ports; on other ports, and for ICMP, they meet the normal checks.` : '';
+  checks.push(
+    escapes.length
+      ? { id: 'allowlist', status: 'info', title: `${plural(escapes.length, 'permanent allowlist entry', 'permanent allowlist entries')} keep${escapes.length === 1 ? 's' : ''} management access`, detail: `Allowlisted sources pass before port rules on the ports they cover: all ports, or a scope that includes the SSH port over TCP.${scopedNote}` }
+      : { id: 'allowlist', status: 'warn', title: 'No permanent allowlist entry that keeps management access', detail: `Consider allowlisting your management network, on all ports or scoped to the SSH port over TCP, so it keeps access even if a port rule is removed.${scopedNote}`, fix: 'rules' },
+  );
+  return checks;
+}
+
+/** What egress Deny all needs: the control-plane port, DNS, and some outbound rule. */
+function egressDenyChecks(ctx: LockoutContext, now: number): LockoutCheck[] {
+  const checks: LockoutCheck[] = [{
+    id: 'egress-exempt',
+    status: 'info',
+    title: 'Replies and the control plane stay open',
+    detail: 'Replies to inbound connections (your SSH session included), the agent\'s own control-plane connection, DHCP client requests and IPv6 neighbour discovery always pass. Everything else outbound needs an egress ALLOW rule.',
+  }];
+  const cpPort = ctx.controlPlanePort ?? DEFAULT_CONTROL_PLANE_PORT;
+  checks.push(
+    portAlwaysAllowed(ctx.portRules, cpPort, 'tcp', 'egress', now)
+      ? { id: 'egress-control-plane', status: 'pass', title: 'Control-plane port allowed', detail: `A permanent egress ALLOW covers ${cpPort}/tcp.` }
+      : { id: 'egress-control-plane', status: 'warn', title: `No permanent egress ALLOW for ${cpPort}/tcp`, detail: 'Current agents keep their own control-plane connection open; agents with older eBPF objects refuse this policy.', fix: 'rules' },
+  );
+  checks.push(
+    portAlwaysAllowed(ctx.portRules, 53, 'udp', 'egress', now)
+      ? { id: 'egress-dns', status: 'pass', title: 'DNS stays reachable', detail: 'A permanent egress ALLOW covers 53/udp.' }
+      : { id: 'egress-dns', status: 'warn', title: 'No permanent egress ALLOW for DNS (53/udp)', detail: 'Name resolution stops, and with it package updates and most outbound clients. An agent that has not pinned the control-plane address yet refuses the policy (CONTROL_PLANE_UNPINNED).', fix: 'rules' },
+  );
+  const allows = egressAllows(ctx.portRules, now);
+  checks.push(
+    allows.length
+      ? { id: 'egress-allow', status: 'info', title: 'Outbound ports that stay open', detail: listLabels(allows) + '.' }
+      : { id: 'egress-allow', status: 'warn', title: 'No egress ALLOW rule', detail: 'All other outbound traffic from this host would be dropped.', fix: 'rules' },
+  );
+  return checks;
+}
+
+/** What monitor-only recorded, and which rules start dropping, when the firewall enforces. */
+function enforceChecks(ctx: LockoutContext): LockoutCheck[] {
+  const wouldDrop = ctx.wouldDropPackets;
+  const checks: LockoutCheck[] = [];
+  if (typeof wouldDrop === 'number' && wouldDrop > 0) {
+    checks.push({ id: 'would-drop', status: 'warn', title: `${plural(wouldDrop, 'packet')} would have been dropped`, detail: 'Counted in monitor-only mode since the agent started. Review Top sources of dropped traffic and Live packet events to confirm none of it is your own traffic.', fix: 'overview' });
+  } else if (wouldDrop === 0) {
+    checks.push({ id: 'would-drop', status: 'pass', title: 'No packet would have been dropped', detail: 'Monitor-only mode recorded no would-drop packet since the agent started.' });
+  } else {
+    checks.push({ id: 'would-drop', status: 'info', title: 'Would-drop count unavailable', detail: 'The agent has not reported monitor-only counters; review Live events before enforcing.', fix: 'live' });
+  }
+  checks.push({ id: 'impact', status: 'info', title: 'Rules that start dropping', detail: impactSummary(ctx) + '.' });
+  return checks;
+}
+
 /**
  * Checks for moving from `previous` to `next`. Empty when the change touches
  * none of the switches that decide what the host drops.
@@ -185,87 +281,23 @@ export function lockoutChecks(previous: FirewallState, next: FirewallState, ctx:
   const changes = firewallChanges(previous, next);
   if (!changes.length) return [];
   const now = ctx.now ?? Date.now();
-  const checks: LockoutCheck[] = [];
+  const checks: LockoutCheck[] = agentChecks(ctx.agentOnline);
   const has = (kind: FirewallChangeKind) => changes.includes(kind);
   const activates = has('enforce') || has('enable') || has('port-policy-on');
-
-  if (ctx.agentOnline === false) {
-    checks.push({
-      id: 'agent-offline',
-      status: 'warn',
-      title: 'Host agent is offline',
-      detail: 'The change is stored and reaches the host when its agent reconnects. This page cannot confirm when it takes effect.',
-    });
-  } else if (ctx.agentOnline === true) {
-    checks.push({
-      id: 'agent-online',
-      status: 'pass',
-      title: 'Host agent is online',
-      detail: 'The agent receives the change within seconds; Configuration delivery on Overview shows when it is applied.',
-    });
-  }
-
-  const allowlist = (ctx.allowlist ?? []).filter((entry) => !isExpired(entry.expires_at, now));
-  const permanentAllowlist = allowlist.filter((entry) => !entry.expires_at);
-
-  const conntrackCheck = (why: string): LockoutCheck =>
-    next.enable_conntrack
-      ? { id: 'conntrack', status: 'pass', title: 'Connection tracking is on', detail: 'Replies to connections this host opens and to inbound connections are recognised and let through.' }
-      : { id: 'conntrack', status: 'fail', title: 'Connection tracking is off', detail: `${why} requires connection tracking: without it the replies would be dropped. Turn it on in Settings first.`, fix: 'settings' };
   let conntrackChecked = false;
 
   if (ingressDeny(next) && (has('deny-ingress') || activates || has('conntrack-off'))) {
-    checks.push(conntrackCheck('Ingress deny all'));
+    checks.push(conntrackCheck(next, 'Ingress deny all'));
     conntrackChecked = true;
-    const reported = (ctx.sshPorts ?? []).length > 0;
-    const ports = guardedSSHPorts(ctx.sshPorts);
-    const portText = ports.map((p) => `${p}/tcp`).join(', ');
-    checks.push(
-      sshAllowed(ctx.portRules, ctx.sshPorts, now)
-        ? { id: 'ssh-allow', status: 'pass', title: 'SSH stays open', detail: `A permanent ingress TCP ALLOW covers the SSH port (${portText}) and no other rule overrides it.` }
-        : { id: 'ssh-allow', status: 'fail', title: 'SSH port is not always allowed', detail: `Add a permanent ingress ALLOW rule for ${portText} (TCP, or any protocol) in Access rules first. An expiring rule, or an expiring DROP on the same port, does not count. The control plane refuses the change otherwise (SSH_ALLOW_REQUIRED).`, fix: 'rules' },
-    );
-    if (!reported) {
-      checks.push({ id: 'ssh-assumed', status: 'warn', title: 'SSH port assumed to be 22', detail: 'The host agent reported no sshd listener (socket-activated sshd, dropbear or a separate PID namespace), so 22/tcp is guarded. Make sure your real management port is allowed too.' });
-    }
-    const escapes = permanentAllowlist.filter((entry) => isLockoutEscape(entry, ctx.sshPorts));
-    const scoped = allowlist.filter((entry) => (entry.ports ?? []).length > 0).length;
-    const scopedNote = scoped ? ` ${plural(scoped, 'entry is', 'entries are')} scoped to ports and bypass Deny all only on those ports; on other ports, and for ICMP, they meet the normal checks.` : '';
-    checks.push(
-      escapes.length
-        ? { id: 'allowlist', status: 'info', title: `${plural(escapes.length, 'permanent allowlist entry', 'permanent allowlist entries')} keep${escapes.length === 1 ? 's' : ''} management access`, detail: `Allowlisted sources pass before port rules on the ports they cover: all ports, or a scope that includes the SSH port over TCP.${scopedNote}` }
-        : { id: 'allowlist', status: 'warn', title: 'No permanent allowlist entry that keeps management access', detail: `Consider allowlisting your management network, on all ports or scoped to the SSH port over TCP, so it keeps access even if a port rule is removed.${scopedNote}`, fix: 'rules' },
-    );
+    checks.push(...ingressDenyChecks(ctx, now));
   }
 
   if (egressDeny(next) && (has('deny-egress') || activates || has('conntrack-off'))) {
     if (!conntrackChecked) {
-      checks.push(conntrackCheck('Egress deny all'));
+      checks.push(conntrackCheck(next, 'Egress deny all'));
       conntrackChecked = true;
     }
-    checks.push({
-      id: 'egress-exempt',
-      status: 'info',
-      title: 'Replies and the control plane stay open',
-      detail: 'Replies to inbound connections (your SSH session included), the agent\'s own control-plane connection, DHCP client requests and IPv6 neighbour discovery always pass. Everything else outbound needs an egress ALLOW rule.',
-    });
-    const cpPort = ctx.controlPlanePort ?? DEFAULT_CONTROL_PLANE_PORT;
-    checks.push(
-      portAlwaysAllowed(ctx.portRules, cpPort, 'tcp', 'egress', now)
-        ? { id: 'egress-control-plane', status: 'pass', title: 'Control-plane port allowed', detail: `A permanent egress ALLOW covers ${cpPort}/tcp.` }
-        : { id: 'egress-control-plane', status: 'warn', title: `No permanent egress ALLOW for ${cpPort}/tcp`, detail: 'Current agents keep their own control-plane connection open; agents with older eBPF objects refuse this policy.', fix: 'rules' },
-    );
-    checks.push(
-      portAlwaysAllowed(ctx.portRules, 53, 'udp', 'egress', now)
-        ? { id: 'egress-dns', status: 'pass', title: 'DNS stays reachable', detail: 'A permanent egress ALLOW covers 53/udp.' }
-        : { id: 'egress-dns', status: 'warn', title: 'No permanent egress ALLOW for DNS (53/udp)', detail: 'Name resolution stops, and with it package updates and most outbound clients. An agent that has not pinned the control-plane address yet refuses the policy (CONTROL_PLANE_UNPINNED).', fix: 'rules' },
-    );
-    const allows = egressAllows(ctx.portRules, now);
-    checks.push(
-      allows.length
-        ? { id: 'egress-allow', status: 'info', title: 'Outbound ports that stay open', detail: listLabels(allows) + '.' }
-        : { id: 'egress-allow', status: 'warn', title: 'No egress ALLOW rule', detail: 'All other outbound traffic from this host would be dropped.', fix: 'rules' },
-    );
+    checks.push(...egressDenyChecks(ctx, now));
   }
 
   const inboundWildcards = wildcardFamilies(ctx.blocklist, now);
@@ -285,17 +317,7 @@ export function lockoutChecks(previous: FirewallState, next: FirewallState, ctx:
     checks.push({ id: 'monitor-only', status: 'info', title: 'Monitor-only mode', detail: 'Deny all is logged, not enforced, until you switch to Enforce.' });
   }
 
-  if (has('enforce')) {
-    const wouldDrop = ctx.wouldDropPackets;
-    if (typeof wouldDrop === 'number' && wouldDrop > 0) {
-      checks.push({ id: 'would-drop', status: 'warn', title: `${plural(wouldDrop, 'packet')} would have been dropped`, detail: 'Counted in monitor-only mode since the agent started. Review Top sources of dropped traffic and Live packet events to confirm none of it is your own traffic.', fix: 'overview' });
-    } else if (wouldDrop === 0) {
-      checks.push({ id: 'would-drop', status: 'pass', title: 'No packet would have been dropped', detail: 'Monitor-only mode recorded no would-drop packet since the agent started.' });
-    } else {
-      checks.push({ id: 'would-drop', status: 'info', title: 'Would-drop count unavailable', detail: 'The agent has not reported monitor-only counters; review Live events before enforcing.', fix: 'live' });
-    }
-    checks.push({ id: 'impact', status: 'info', title: 'Rules that start dropping', detail: impactSummary(ctx) + '.' });
-  }
+  if (has('enforce')) checks.push(...enforceChecks(ctx));
 
   if (has('disable') || has('leave-enforce')) {
     checks.push({

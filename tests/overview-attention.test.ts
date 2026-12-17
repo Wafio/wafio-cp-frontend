@@ -120,6 +120,53 @@ test('deep-link helpers', () => {
   expect(credentialsHref('/p')).toBe('/p/settings/credentials');
 });
 
+describe('groupAttention output', () => {
+  const agents = [
+    agent('h1a', 'host', 'H1'),
+    agent('h2a', 'host', 'H2'),
+    agent('h3a', 'host', null),
+    agent('w1', 'waf', null),
+    agent('w2', 'waf', 'H1'),
+  ];
+  const actions = [
+    action('inc-a', 'incident', 'high', 'h1a'),
+    action('inc-b', 'incident', 'critical', 'ghost'),
+    action('inc-c', 'incident', 'warning', 'h3a'),
+    action('hb-1', 'heartbeat', 'warning', 'w1', { target_name: 'edge' }),
+    action('hb-2', 'heartbeat', 'high', 'h1a'),
+    action('hb-3', 'heartbeat', 'warning', 'h3a'),
+    action('hb-4', 'heartbeat', 'warning', 'ghost'),
+    action('cf-1', 'configuration', 'warning', 'w2'),
+    action('cf-2', 'configuration', 'warning', 'h2a'),
+    action('cf-3', 'configuration', 'warning', 'h3a'),
+    action('cf-4', 'configuration', 'warning', 'ghost', { observed_at: '2026-09-27T11:00:00Z' }),
+    action('ce-1', 'certificate', 'critical', 'w1', { due_at: '2026-10-01T00:00:00Z', target_name: 'cert w1' }),
+    action('ce-2', 'certificate', 'warning', 'h1a', { due_at: '2026-10-05T00:00:00Z' }),
+    action('ot-1', 'disk_pressure', 'warning', 'h1a'),
+    action('ot-2', 'queue_depth', 'info', 'ghost', { target_name: 'queue' }),
+  ];
+  const incidents = [
+    incident('i1', 'h1a', 'T1071', 'sshd', { event_count: 1234, sample_description: 'beacon' }),
+    incident('i2', 'h1a', 'T1071', '', { status: 'acknowledged', event_count: 1 }),
+    incident('i3', 'h2a', '', 'curl', { tactic: 'Execution' }),
+    incident('i4', 'h2a', '', 'curl', { tactic: '' }),
+    incident('i5', 'w1', 'T1059', 'bash', { severity_name: '', event_count: undefined as unknown as number }),
+    incident('i6', 'nobody', 'T1003', 'mimikatz'),
+    incident('i7', 'h3a', 'T1003', 'bash', { status: 'resolved' }),
+    incident('i8', 'h3a', 'T1003', 'bash', { last_seen_at: undefined as unknown as string }),
+  ];
+
+  test('every kind of evidence, with incident details', () => {
+    const groups = groupAttention({ evidence: { actions, agents }, incidents, projectRoot: ROOT, hostNames: { H1: 'web-01', H2: 'db-01' } });
+    expect(groups).toMatchSnapshot();
+  });
+
+  test('every kind of evidence, without incident details', () => {
+    const groups = groupAttention({ evidence: { actions, agents }, incidents: null, projectRoot: ROOT, hostNames: { H1: 'web-01' } });
+    expect(groups).toMatchSnapshot();
+  });
+});
+
 describe('setupChecklist', () => {
   const empty: SetupState = { hosts: 0, credentials: 0, apps: 0, assignedApps: 0, wafAgents: 0, agentsSeen: 0, decisions: 0 };
 

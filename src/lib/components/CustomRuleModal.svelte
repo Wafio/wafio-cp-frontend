@@ -141,7 +141,6 @@ end
     { value: 'log', label: 'Log (pass and record)' },
   ];
 
-  // ── Form state ──
   let formName = $state('');
   let formDescription = $state('');
   let formEnabled = $state(true);

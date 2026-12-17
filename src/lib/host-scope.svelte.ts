@@ -285,8 +285,6 @@ export function createLifecycle(opts: LifecycleOptions = {}): Lifecycle {
   return new Lifecycle(opts);
 }
 
-// ── HostScope ──────────────────────────────────────────────────────────────
-
 export type AgentStatus = 'idle' | 'resolving' | 'ready' | 'missing' | 'error';
 
 export interface AgentResolverContext {

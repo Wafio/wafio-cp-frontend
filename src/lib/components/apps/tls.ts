@@ -25,7 +25,7 @@ export const TLS_LIMITS = { hosts: 100, hostBytes: 253, labelBytes: 63, chainByt
 
 export const DEFAULT_TLS_LISTEN = '0.0.0.0:443';
 
-// ── Settings: the checks of domain.TLSSettings.Normalize ───────────────────
+// Settings: the checks of domain.TLSSettings.Normalize
 
 export type TLSField = 'mode' | 'hosts' | 'listen' | 'redirect_listen' | 'source' | 'canonical_host';
 
@@ -238,8 +238,6 @@ export function certificateCoversHost(names: readonly string[], host: string): b
   });
 }
 
-// ── Dates ──────────────────────────────────────────────────────────────────
-
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 
@@ -268,8 +266,6 @@ export function renewalStart(notBefore: string | null, notAfter: string | null):
   return to - (to - from) / 3;
 }
 
-// ── Requests ───────────────────────────────────────────────────────────────
-
 /** The control plane takes one Let's Encrypt request per application every 5 minutes. */
 export const ACME_REQUEST_GAP_MS = 5 * 60 * 1000;
 
@@ -287,8 +283,6 @@ export function requestOpensAt(requestedAt: string | null | undefined, retryAt: 
   const at = requestedAt ? Date.parse(requestedAt) : NaN;
   return Number.isNaN(at) ? 0 : at + ACME_REQUEST_GAP_MS;
 }
-
-// ── Status and polling ─────────────────────────────────────────────────────
 
 /**
  * The agent's report when it is about what is saved: the same source, and the id of the saved Let's Encrypt
@@ -359,7 +353,7 @@ export function noReportYet(state: Pick<AppTLSState, 'source' | 'acme' | 'certif
   return now - waitingSince(state, lastActionAt) >= NO_REPORT_AFTER_MS;
 }
 
-// ── The form of the tab ────────────────────────────────────────────────────
+// The form of the tab
 
 export const DEFAULT_REDIRECT_LISTEN = '0.0.0.0:80';
 
@@ -447,8 +441,6 @@ export function confirmFor(saved: Pick<AppTLSInput, 'mode' | 'source'>, input: P
 export function switchDisabled(o: { canConfigure: boolean; busy: boolean; to: TLSMode | null; supported: boolean | null }): boolean {
   return !o.canConfigure || o.busy || (o.to === 'gateway' && o.supported === false);
 }
-
-// ── Texts ──────────────────────────────────────────────────────────────────
 
 /** The agent's name, or "The WAF agent" at the start of a sentence. */
 const agentStart = (agent: string): string => agent || 'The WAF agent';
@@ -588,7 +580,7 @@ export function dnsWarningText(warning: AppTLSWarning, agent: string): string {
   return `${warning.host} resolves to ${(warning.resolved ?? []).join(', ')}, but ${agentMid(agent)}'s host reports ${(warning.agent_addresses ?? []).join(', ')}. Visitors and Let's Encrypt go where DNS points; behind a CDN that is expected.`;
 }
 
-// ── The checks of a switch to Gateway ──────────────────────────────────────
+// The checks of a switch to Gateway
 
 export type CheckState = 'passed' | 'failed' | 'warning' | 'unknown';
 
@@ -663,7 +655,7 @@ export function gatewayChecks(o: {
   return checks;
 }
 
-// ── Refusals of a save ─────────────────────────────────────────────────────
+// Refusals of a save
 
 /** Where the answer of a refused save is shown: under a field, above the form with a link to Routing, or above the form. */
 export type TLSRefusal =
@@ -687,8 +679,6 @@ export function classifyTLSRefusal(error: ApiError | undefined, agent: string): 
   if (error?.code === 'CERTIFICATE_DOES_NOT_COVER') return { kind: 'field', field: 'hosts', message: text };
   return { kind: error?.code === 'TLS_UNSUPPORTED' ? 'unsupported' : 'save', message: (error && codeText(error, agent)) ?? text };
 }
-
-// ── Sending a certificate ──────────────────────────────────────────────────
 
 /** What the person typed or chose. The key lives here only until the send ends. */
 export interface CertificateForm {
@@ -799,8 +789,6 @@ export function clearCertificateForm(form: CertificateForm): void {
   form.key = '';
   form.keyFile = null;
 }
-
-// ── The certificate card ───────────────────────────────────────────────────
 
 /** A certificate as the card shows it: the uploaded one, or the leaf the agent reports. */
 export interface CertificateFacts {

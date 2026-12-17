@@ -59,8 +59,6 @@ export function parseLines(text: string): string[] {
   return out;
 }
 
-// ── Times ──────────────────────────────────────────────────────────────────
-
 const RFC3339 = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 /** Epoch milliseconds of an RFC 3339 time (as the server reads it); null when it is not a real date and time. */
@@ -117,7 +115,7 @@ export function localInputBounds(now: number): { min: string; max: string } {
   return { min: toLocalInput(isoSeconds(minute)), max: toLocalInput(isoSeconds(minute + MAINTENANCE_LIMITS.endTimeMaxDays * DAY_MS)) };
 }
 
-// ── Checks (the texts of the server, domain.Maintenance.Normalize) ─────────
+// Checks (the texts of the server, domain.Maintenance.Normalize)
 
 /** An entry as the server shows it: cut to 64 bytes, in Go quoting. */
 export function quoted(value: string): string {
@@ -216,8 +214,6 @@ export function stripFieldPrefix(text: string, field: string): string {
   return text.startsWith(`${field}: `) ? text.slice(field.length + 2) : text;
 }
 
-// ── Form model ─────────────────────────────────────────────────────────────
-
 /** The edited values: the switch is not part of the form, it has its own flow. */
 export interface MaintenanceForm {
   page: 'standard' | 'custom';
@@ -290,8 +286,6 @@ export function normalizeMaintenanceState(raw: Partial<MaintenanceState> | null 
     stock_html: text(raw?.stock_html),
   };
 }
-
-// ── Notices and texts ──────────────────────────────────────────────────────
 
 export type MaintenanceNotice = 'unassigned' | 'unsupported-off' | 'unsupported-on' | 'offline' | 'end-passed' | 'readonly';
 
@@ -387,7 +381,7 @@ export function disabledToast(o: Serving): string {
   return wait ? `Maintenance mode is off. Visitors see the site again ${wait}.` : 'Maintenance mode is off. Visitors see the site again.';
 }
 
-// ── Refusals of the server ─────────────────────────────────────────────────
+// Refusals of the server
 
 /** Where the answer of a refused save is shown. */
 export type Refusal = { kind: 'field'; field: MaintenanceField; message: string } | { kind: 'unsupported' | 'save'; message: string };
@@ -405,8 +399,6 @@ export function classifyRefusal(error: { code?: string; field?: string; error?: 
   }
   return { kind: error?.code === 'MAINTENANCE_UNSUPPORTED' ? 'unsupported' : 'save', message };
 }
-
-// ── Preview ────────────────────────────────────────────────────────────────
 
 function escapeHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');

@@ -198,4 +198,106 @@ describe('createPoller', () => {
     expect(poller.intervalMs).toBe(50);
     poller.stop();
   });
+
+  test('inFlight and lastRunAt follow a run', async () => {
+    const { clock, visibility } = setup();
+    const gate = deferred();
+    const poller = createPoller(() => gate.promise, 1000, { timers: clock, visibility, now: () => 4242 });
+    expect(poller.lastRunAt).toBeNull();
+    poller.start();
+    await clock.advance(0);
+    expect(poller.inFlight).toBe(true);
+    expect(poller.lastRunAt).toBeNull();
+    gate.resolve();
+    await flushMicrotasks();
+    expect(poller.inFlight).toBe(false);
+    expect(poller.lastRunAt).toBe(4242);
+    poller.stop();
+  });
+
+  test('an error handler that throws does not stop the poller', async () => {
+    const { clock, visibility } = setup();
+    let n = 0;
+    const poller = createPoller(() => { n++; throw new Error('boom'); }, 100, { timers: clock, visibility, onError: () => { throw new Error('handler'); } });
+    poller.start();
+    await clock.advance(0);
+    await clock.advance(100);
+    expect(n).toBe(2);
+    expect((poller.lastError as Error).message).toBe('boom');
+    poller.stop();
+  });
+
+  test('a run that fails after stop() is not reported', async () => {
+    const { clock, visibility } = setup();
+    const errors: unknown[] = [];
+    const gate = deferred();
+    const poller = createPoller(() => gate.promise, 100, { timers: clock, visibility, onError: (e) => errors.push(e) });
+    poller.start();
+    await clock.advance(0);
+    poller.stop();
+    gate.reject(new Error('late'));
+    await flushMicrotasks();
+    expect(errors).toHaveLength(0);
+    expect(poller.lastError).toBeNull();
+    expect(poller.inFlight).toBe(false);
+  });
+
+  test('stop() settles a queued trigger without another run', async () => {
+    const { clock, visibility } = setup();
+    let runs = 0;
+    const gate = deferred();
+    const poller = createPoller(() => { runs++; return gate.promise; }, 1000, { timers: clock, visibility });
+    poller.start();
+    await clock.advance(0);
+    let settled = false;
+    void poller.trigger().then(() => { settled = true; });
+    poller.stop();
+    await flushMicrotasks();
+    expect(settled).toBe(true);
+    gate.resolve();
+    await flushMicrotasks();
+    expect(runs).toBe(1);
+  });
+
+  test('trigger() on an idle poller runs at once', async () => {
+    const { clock, visibility, calls } = setup();
+    const poller = createPoller((s) => { calls.push(s); }, 1000, { timers: clock, visibility });
+    await poller.trigger();
+    expect(calls).toHaveLength(1);
+    expect(poller.running).toBe(false);
+  });
+
+  test('refreshOnVisible: false waits a full interval after the document is shown', async () => {
+    const { clock, visibility, calls } = setup();
+    const poller = createPoller((s) => { calls.push(s); }, 1000, { timers: clock, visibility, refreshOnVisible: false });
+    poller.start();
+    await clock.advance(0);
+    expect(calls).toHaveLength(1);
+    visibility.set(true);
+    await clock.advance(5000);
+    visibility.set(false);
+    await clock.advance(999);
+    expect(calls).toHaveLength(1);
+    await clock.advance(1);
+    expect(calls).toHaveLength(2);
+    poller.stop();
+  });
+
+  test('pauseWhenHidden: false keeps polling while the document is hidden', async () => {
+    const { clock, visibility, calls } = setup({ hidden: true });
+    const poller = createPoller((s) => { calls.push(s); }, 1000, { timers: clock, visibility, pauseWhenHidden: false });
+    poller.start();
+    await clock.advance(0);
+    expect(poller.paused).toBe(false);
+    expect(calls).toHaveLength(1);
+    poller.stop();
+  });
+
+  test('a non-positive interval falls back to one second', () => {
+    const { clock, visibility } = setup();
+    const poller = createPoller(() => {}, 0, { timers: clock, visibility });
+    expect(poller.intervalMs).toBe(1000);
+    poller.setIntervalMs(Number.NaN);
+    expect(poller.intervalMs).toBe(1000);
+  });
 });

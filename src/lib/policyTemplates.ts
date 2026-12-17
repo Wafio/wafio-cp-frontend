@@ -48,7 +48,7 @@ export const POLICY_TEMPLATE_CATEGORIES = [
 ] as const;
 
 export const POLICY_TEMPLATES: PolicyTemplate[] = [
-  // ── Execution (TA0002) ──────────────────────────────────────────────────
+  // Execution (TA0002)
   {
     id: 'exec-shell-from-web',
     category: 'Execution',
@@ -102,7 +102,7 @@ export const POLICY_TEMPLATES: PolicyTemplate[] = [
     policy: { event_types: ['connect'], match_comm: 'python, python3, python2', action: 'alert' },
   },
 
-  // ── Privilege Escalation (TA0004) ───────────────────────────────────────
+  // Privilege Escalation (TA0004)
   {
     id: 'priv-setuid-root',
     category: 'Privilege Escalation',
@@ -156,7 +156,7 @@ export const POLICY_TEMPLATES: PolicyTemplate[] = [
     policy: { event_types: ['ptrace'], action: 'alert' },
   },
 
-  // ── Defense Evasion (TA0005) ────────────────────────────────────────────
+  // Defense Evasion (TA0005)
   {
     id: 'evasion-clear-history',
     category: 'Defense Evasion',
@@ -210,7 +210,7 @@ export const POLICY_TEMPLATES: PolicyTemplate[] = [
     policy: { event_types: ['prctl'], action: 'alert' },
   },
 
-  // ── Persistence (TA0003) ────────────────────────────────────────────────
+  // Persistence (TA0003)
   {
     id: 'persist-cron-write',
     category: 'Persistence',
@@ -277,7 +277,7 @@ export const POLICY_TEMPLATES: PolicyTemplate[] = [
     policy: { event_types: ['openat'], match_filename: 'bashrc, /etc/profile, bash.bashrc, .zshrc, .profile', action: 'alert' },
   },
 
-  // ── Credential Access (TA0006) ──────────────────────────────────────────
+  // Credential Access (TA0006)
   {
     id: 'cred-shadow-read',
     category: 'Credential Access',
@@ -344,7 +344,7 @@ export const POLICY_TEMPLATES: PolicyTemplate[] = [
     policy: { event_types: ['openat'], match_filename: '.docker/config', action: 'alert' },
   },
 
-  // ── Discovery (TA0007) ──────────────────────────────────────────────────
+  // Discovery (TA0007)
   {
     id: 'disc-proc-enum',
     category: 'Discovery',
@@ -385,7 +385,7 @@ export const POLICY_TEMPLATES: PolicyTemplate[] = [
     policy: { event_types: ['execve'], match_comm: 'nmap, masscan, zmap, rustscan', action: 'alert' },
   },
 
-  // ── Lateral Movement (TA0008) ───────────────────────────────────────────
+  // Lateral Movement (TA0008)
   {
     id: 'lateral-ssh-outbound',
     category: 'Lateral Movement',
@@ -413,7 +413,7 @@ export const POLICY_TEMPLATES: PolicyTemplate[] = [
     policy: { event_types: ['execve'], match_comm: 'scp, rsync, sftp', action: 'alert' },
   },
 
-  // ── Exfiltration (TA0010) ───────────────────────────────────────────────
+  // Exfiltration (TA0010)
   {
     id: 'exfil-large-upload',
     category: 'Exfiltration',
@@ -441,7 +441,7 @@ export const POLICY_TEMPLATES: PolicyTemplate[] = [
     policy: { event_types: ['execve'], match_comm: 'nc, ncat, socat', action: 'alert' },
   },
 
-  // ── Impact (TA0040) ─────────────────────────────────────────────────────
+  // Impact (TA0040)
   {
     id: 'impact-cryptominer',
     category: 'Impact',
@@ -482,7 +482,7 @@ export const POLICY_TEMPLATES: PolicyTemplate[] = [
     policy: { event_types: ['unlink'], match_filename: '/home', action: 'alert' },
   },
 
-  // ── Command & Control (TA0011) ──────────────────────────────────────────
+  // Command & Control (TA0011)
   {
     id: 'c2-tor-binary',
     category: 'Command & Control',
@@ -510,7 +510,7 @@ export const POLICY_TEMPLATES: PolicyTemplate[] = [
     policy: { event_types: ['execve'], match_comm: 'dig, nslookup, host', action: 'alert' },
   },
 
-  // ── Kernel-mode templates (proven via penetration tests) ────────────────
+  // Kernel-mode templates (proven via penetration tests)
   // These templates use ONLY event_types + min_severity so they actually run
   // in the BPF map (no auto-downgrade). Action 'kill' invokes bpf_send_signal()
   // for real-time SIGKILL with µs latency. Verified: 5/5 PASS, mode=kernel.
@@ -580,7 +580,6 @@ export const POLICY_TEMPLATES: PolicyTemplate[] = [
     policy: { event_types: ['mprotect'], min_severity: 'high', action: 'alert', kernel_enforce: true },
   },
 
-  // ── Additional Execution templates ───────────────────────────────────────
   {
     id: 'exec-perl-reverse-shell',
     category: 'Execution',
@@ -634,7 +633,7 @@ export const POLICY_TEMPLATES: PolicyTemplate[] = [
     policy: { event_types: ['execve'], match_comm: 'node, nodejs', action: 'alert' },
   },
 
-  // ── Container escape / mount abuse ──────────────────────────────────────
+  // Container escape / mount abuse
   {
     id: 'priv-mount-bind',
     category: 'Privilege Escalation',
@@ -662,7 +661,7 @@ export const POLICY_TEMPLATES: PolicyTemplate[] = [
     policy: { event_types: ['umount'], action: 'alert' },
   },
 
-  // ── Network: rogue listener / outbound-to-internal ──────────────────────
+  // Network: rogue listener / outbound-to-internal
   {
     id: 'net-rogue-listener',
     category: 'Command & Control',
@@ -703,7 +702,7 @@ export const POLICY_TEMPLATES: PolicyTemplate[] = [
     policy: { event_types: ['connect'], match_dest_port: '445, 139', action: 'alert' },
   },
 
-  // ── Credential access (more) ────────────────────────────────────────────
+  // Credential access (more)
   {
     id: 'cred-passwd-write',
     category: 'Credential Access',
@@ -744,7 +743,7 @@ export const POLICY_TEMPLATES: PolicyTemplate[] = [
     policy: { event_types: ['openat', 'rename'], match_filename: '/etc/pam.d, /lib/security/pam_, /lib64/security/pam_', action: 'alert' },
   },
 
-  // ── Persistence (more) ──────────────────────────────────────────────────
+  // Persistence (more)
   {
     id: 'persist-rc-local',
     category: 'Persistence',
@@ -772,7 +771,7 @@ export const POLICY_TEMPLATES: PolicyTemplate[] = [
     policy: { event_types: ['execve'], match_comm: 'at, batch, atd', action: 'alert' },
   },
 
-  // ── Defense evasion (more) ──────────────────────────────────────────────
+  // Defense evasion (more)
   {
     id: 'evasion-auditd-stop',
     category: 'Defense Evasion',
@@ -800,7 +799,7 @@ export const POLICY_TEMPLATES: PolicyTemplate[] = [
     policy: { event_types: ['execve'], match_comm: 'iptables, ip6tables, nft, ufw', action: 'alert' },
   },
 
-  // ── Discovery (more) ────────────────────────────────────────────────────
+  // Discovery (more)
   {
     id: 'disc-who-w',
     category: 'Discovery',
@@ -828,7 +827,7 @@ export const POLICY_TEMPLATES: PolicyTemplate[] = [
     policy: { event_types: ['execve'], match_comm: 'whoami, id, hostname, uname', action: 'alert' },
   },
 
-  // ── Impact (more) ───────────────────────────────────────────────────────
+  // Impact (more)
   {
     id: 'impact-kill-pid1',
     category: 'Impact',
