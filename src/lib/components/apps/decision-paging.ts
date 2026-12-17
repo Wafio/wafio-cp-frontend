@@ -43,7 +43,7 @@ export function decisionsWindow(range: TimeRangeKey, now: Date = new Date()): { 
   return { from_ts: from ? from.toISOString() : undefined, to_ts: to.toISOString() };
 }
 
-// ── Live updates: rows newer than page 1 ─────────────────────────────────
+// Live updates: rows newer than page 1
 
 /** Consecutive newer-row reads overlap by this much (rows committed late). */
 export const NEWER_OVERLAP_MS = 5_000;

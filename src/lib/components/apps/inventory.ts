@@ -15,8 +15,6 @@ import type { AgentRoute, ApiError, App, FleetAgent } from '../../api';
 import type { BadgeTone } from '../../tone';
 import { listenLabel, parseUpstream, type ProtectionMode } from './route-model';
 
-// ── Bindings ────────────────────────────────────────────────────────────────
-
 export interface AppBinding {
   agentId: string;
   agentName: string;
@@ -50,8 +48,6 @@ export function bindingIndex(entries: readonly AgentRoutes[]): Map<string, AppBi
   return index;
 }
 
-// ── Application state ──────────────────────────────────────────────────────
-
 export type AppState = 'block' | 'monitor' | 'unassigned' | 'draft';
 
 export const APP_STATE_TEXT: Record<AppState, { label: string; tone: BadgeTone; hint: string }> = {
@@ -80,8 +76,6 @@ export function routeSummary(
   return `${listenPort ? listenLabel(listenHost, listenPort) : 'no listen port'} → ${shown || 'no upstream'}`;
 }
 
-// ── Agent delete ────────────────────────────────────────────────────────────
-
 /** The server refused to delete a running agent; a forced retry is possible. */
 export function isAgentOnlineRefusal(error: ApiError | undefined | null): boolean {
   return Boolean(error && error.status === 409 && error.code === 'AGENT_ONLINE');
@@ -93,8 +87,6 @@ export function agentDeleteError(error: ApiError): string {
   if (error.status === 404) return 'The agent no longer exists. Refresh the inventory.';
   return error.error || 'Could not delete the agent.';
 }
-
-// ── Registration ───────────────────────────────────────────────────────────
 
 /** Text for a shell comment: control characters would end it. */
 function commentText(value: string): string {

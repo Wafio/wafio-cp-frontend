@@ -73,7 +73,7 @@
     appCounts = Object.fromEntries(counts);
   }
 
-  // ── Live status (/waf/stream, ticket per connect) ───────────────
+  // Live status (/waf/stream, ticket per connect)
   let streamState = $state<SSEConnectionState>('connecting');
   let streamError = $state('');
 
@@ -128,7 +128,6 @@
     streamState === 'open' ? 'Live status' : streamState === 'failed' ? 'Live status unavailable' : streamState === 'reconnecting' ? 'Reconnecting…' : 'Connecting…',
   );
 
-  // ── Table ───────────────────────────────────────────────────────────────
   const columns: DataTableColumn<FleetAgent>[] = [
     { key: 'name', label: 'Agent', rowHeader: true, class: 'waf-col-agent' },
     { key: 'host', label: 'Host', width: '10rem', value: (a) => (a.host_id ? a.hostname || 'Host' : 'Not linked') },
@@ -142,7 +141,6 @@
     return a.waf_health_updated_at ? `Reported ${formatDateTime(a.waf_health_updated_at)} · counts since agent start` : 'Counts since agent start';
   }
 
-  // ── Register ────────────────────────────────────────────────────────────
   let newName = $state('');
   let nameTouched = $state(false);
   let registering = $state(false);
@@ -180,7 +178,7 @@
     }
   }
 
-  // ── Delete (typed confirmation; forced retry for an online agent) ──────
+  // Delete (typed confirmation; forced retry for an online agent)
   let removing = $state<FleetAgent | null>(null);
   let forcing = $state<{ agent: FleetAgent; message: string; hint: string } | null>(null);
   let deleting = $state(false);

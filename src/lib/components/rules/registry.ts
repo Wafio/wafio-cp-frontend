@@ -10,7 +10,7 @@ import type {
 } from '#lib/api.js';
 import { effectLogsOnly } from '#lib/waf-config.js';
 
-// ── Condition row model (editable UI shape) ─────────────────────────────────
+// Condition row model (editable UI shape)
 
 export interface ConditionRowModel {
   /** Stable key for the editor's keyed list; never sent to the server. */
@@ -47,7 +47,7 @@ export function emptyConditionRow(): ConditionRowModel {
   };
 }
 
-// ── Field registry (grouped exactly like the UI spec) ───────────────────────
+// Field registry (grouped exactly like the UI spec)
 
 export interface FieldDef {
   value: string; // select value / registry key
@@ -134,8 +134,6 @@ export const ALL_FIELDS: Record<string, FieldDef> = Object.fromEntries(
   FIELD_GROUPS.flatMap((g) => g.fields.map((f) => [f.value, f]))
 );
 
-// ── Operators ────────────────────────────────────────────────────────────────
-
 export const OPERATORS: { value: string; label: string }[] = [
   { value: 'contains', label: 'contains' },
   { value: 'contains_word', label: 'contains word' },
@@ -196,8 +194,6 @@ export function conditionFieldError(field: string): string | null {
   if (base === 'multipart' && !name) return `field "${field}" needs a part name`;
   return null;
 }
-
-// ── Transforms ───────────────────────────────────────────────────────────────
 
 export const TRANSFORM_GROUPS: { label: string; transforms: { value: string; label: string }[] }[] = [
   {
@@ -261,7 +257,7 @@ export const TRANSFORM_GROUPS: { label: string; transforms: { value: string; lab
 
 export const ALL_TRANSFORMS: string[] = TRANSFORM_GROUPS.flatMap((g) => g.transforms.map((t) => t.value));
 
-// ── Semantic engines (skip_semantic multiselect) ─────────────────────────────
+// Semantic engines (skip_semantic multiselect)
 // The keys the agent reads in a tuning skip list: the 16 engines and the four
 // detectors that take only a switch (header injection, open redirect, prompt
 // injection, anomalies). "*" names all 20.
@@ -309,43 +305,38 @@ export function semanticEngineError(key: string): string | null {
   return `"${key}" is not a semantic engine that can be skipped.`;
 }
 
-// ── Row ⇄ condition conversion ───────────────────────────────────────────────
+// Row ⇄ condition conversion
+
+// Stored field prefixes in match order: `multipart:filename:` must come before the
+// exact `multipart:filename` and the general `multipart:`.
+const FIELD_PREFIXES: [prefix: string, fieldType: string][] = [
+  ['header:', 'header'],
+  ['query:', 'query'],
+  ['cookie:', 'cookie'],
+  ['json:', 'json_pointer'],
+  ['form:', 'form'],
+  ['param:', 'param'],
+  ['multipart:filename:', 'multipart_filename'],
+];
+const NAMELESS_FIELDS = new Map([
+  ['multipart:filename', 'multipart_filename'],
+  ['multipart:content_type', 'multipart_content_type'],
+]);
+
+/** Splits a stored field such as `header:x-id` into the editor's field type and nested name. */
+function splitField(field: string): { fieldType: string; name: string } {
+  for (const [prefix, fieldType] of FIELD_PREFIXES) {
+    if (field.startsWith(prefix)) return { fieldType, name: field.slice(prefix.length) };
+  }
+  const nameless = NAMELESS_FIELDS.get(field);
+  if (nameless) return { fieldType: nameless, name: '' };
+  if (field.startsWith('multipart:')) return { fieldType: 'multipart', name: field.slice('multipart:'.length) };
+  // Unknown or legacy fields keep their raw text so they round-trip untouched.
+  return { fieldType: field, name: '' };
+}
 
 export function conditionToRow(c: CustomRuleCondition): ConditionRowModel {
-  let fieldType = c.field;
-  let name = '';
-  if (c.field.startsWith('header:')) {
-    fieldType = 'header';
-    name = c.field.slice(7);
-  } else if (c.field.startsWith('query:')) {
-    fieldType = 'query';
-    name = c.field.slice(6);
-  } else if (c.field.startsWith('cookie:')) {
-    fieldType = 'cookie';
-    name = c.field.slice(7);
-  } else if (c.field.startsWith('json:')) {
-    fieldType = 'json_pointer';
-    name = c.field.slice(5);
-  } else if (c.field.startsWith('form:')) {
-    fieldType = 'form';
-    name = c.field.slice(5);
-  } else if (c.field.startsWith('param:')) {
-    fieldType = 'param';
-    name = c.field.slice(6);
-  } else if (c.field.startsWith('multipart:filename:')) {
-    fieldType = 'multipart_filename';
-    name = c.field.slice('multipart:filename:'.length);
-  } else if (c.field === 'multipart:filename') {
-    fieldType = 'multipart_filename';
-  } else if (c.field === 'multipart:content_type') {
-    fieldType = 'multipart_content_type';
-  } else if (c.field.startsWith('multipart:')) {
-    fieldType = 'multipart';
-    name = c.field.slice('multipart:'.length);
-  } else if (!ALL_FIELDS[c.field]) {
-    // Unknown/legacy field, keep raw so it round-trips untouched.
-    fieldType = c.field;
-  }
+  const { fieldType, name } = splitField(c.field);
   const legacy = LEGACY_OPERATORS[c.operator];
   return {
     id: newRowId(),
@@ -384,8 +375,6 @@ export function rowToCondition(row: ConditionRowModel): CustomRuleCondition {
 export function rowsToConditions(rows: ConditionRowModel[]): CustomRuleCondition[] {
   return rows.map(rowToCondition);
 }
-
-// ── Tuning tab state ─────────────────────────────────────────────────────────
 
 /**
  * The scan modes the editor offers. `both` clears the skips of earlier tuning rules; `disabled` is inspection off.
@@ -480,7 +469,7 @@ export function buildTuningPayload(st: TuningFormState): CustomRuleTuning {
   };
 }
 
-// ── Tuning rule save body ────────────────────────────────────────────────────
+// Tuning rule save body
 
 export function buildTuningRuleBody(st: TuningFormState, meta: {
   name: string;

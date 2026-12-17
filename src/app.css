@@ -13,7 +13,7 @@
   color-scheme: dark;
   --page-gutter: clamp(16px, 2.2vw, 40px);
   --page-top: 32px;
-  /* ── Surfaces ──────────────────────────────────── */
+  /* Surfaces */
   --bg-primary: #111415;
   --bg-secondary: #161a1b;
   --bg-tertiary: #202627;
@@ -36,24 +36,24 @@
   --surface-2: rgba(255, 255, 255, 0.06);
   --surface-input: #151a19;
   --overlay: rgba(3, 8, 9, 0.72);
-  /* ── Borders ───────────────────────────────────── */
+  /* Borders */
   /* --border / --border-soft: dividers and panel outlines (decorative).
      --border-strong: boundaries of controls (inputs, selects, outline buttons),
      ≥ 3:1 against every surface a control sits on (WCAG 1.4.11). */
   --border: #2b3233;
   --border-soft: rgba(255, 255, 255, 0.08);
   --border-strong: #6f7c79;
-  /* ── Text ──────────────────────────────────────── */
+  /* Text */
   --text-primary: #e9edeb;
   --text-secondary: #bdc6c3;
   --text-muted: #a1aaa8;
-  /* ── Accent (CTA, links, active navigation, focus) ── */
+  /* Accent (CTA, links, active navigation, focus) */
   --accent: #14b8a6;
   --accent-dim: #77d3bd;
   --text-on-accent: #06251f;
   --chart-grid: rgba(148, 163, 184, 0.12);
   --chart-neutral: #94a3b8;
-  /* ── Base semantic colours ─────────────────────── */
+  /* Base semantic colours */
   /* Foreground role: text, icons, dots, borders and chart marks. Each one is
      readable as text on every surface and on its own tint. A solid fill that
      carries text pairs with its --text-on-* token: success and warning fill
@@ -68,13 +68,13 @@
   --text-on-danger: #ffffff;
   --text-on-success: #052e16;
   --text-on-warning: #1f1300;
-  /* ── WAF decision verdicts ───────────────── */
+  /* WAF decision verdicts */
   /* Reserved for WAF / firewall / runtime decision actions (allow, log,
      block). Never for modes, protocols, directions, statuses or severity. */
   --allow: var(--success);
   --log: var(--warning);
   --block: var(--danger);
-  /* ── Agent / host status ───────────────────────── */
+  /* Agent / host status */
   --status-online: var(--success);
   --status-pending: var(--warning);
   --status-offline: var(--danger);
@@ -83,10 +83,10 @@
   --status-degraded: var(--warning);
   --status-unknown: var(--text-muted);
   --status-disabled: var(--border-strong);
-  /* ── Protection mode (WAF route/app: Block vs Monitor) ── */
+  /* Protection mode (WAF route/app: Block vs Monitor) */
   --mode-block: var(--info);
   --mode-monitor: var(--warning);
-  /* ── Severity (runtime events, incidents, attention items) ── */
+  /* Severity (runtime events, incidents, attention items) */
   /* Ordered critical > high > medium > low > info. High and medium are
      different hues; low is blue, never the ALLOW green. */
   --sev-critical: #fc7182;
@@ -94,7 +94,7 @@
   --sev-medium: #fee32d;
   --sev-low: #60a5fa;
   --sev-info: #94a3b8;
-  /* ── Categorical (identity: protocol, direction, agent kind, series) ── */
+  /* Categorical (identity: protocol, direction, agent kind, series) */
   /* Fixed order, never cycled; a colour always sits next to its label.
      Validated for CVD separation (adjacent pairs) with the dataviz checks. */
   --cat-1: #3987e5;
@@ -104,7 +104,7 @@
   --cat-5: #d55181;
   --cat-6: #008300;
   --cat-7: #9085e9;
-  /* ── Tints ─────────────────────────────────────── */
+  /* Tints */
   /* Tinted backgrounds are always derived, never hand-written rgba():
      color-mix(in srgb, var(--x) var(--tint), transparent). */
   --tint: 12%;
@@ -122,29 +122,29 @@
   /* System fonts: the dashboard is served from the operator's own host and calls no font host. */
   --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
-  /* ── Spacing scale ─────────────────────────────── */
+  /* Spacing scale */
   --sp-1: 4px;  --sp-2: 8px;  --sp-3: 12px; --sp-4: 16px;
   --sp-5: 24px; --sp-6: 32px; --sp-7: 48px; --sp-8: 64px;
-  /* ── Type scale ────────────────────────────────── */
+  /* Type scale */
   --fs-xs: 0.75rem;   --fs-sm: 0.8125rem; --fs-base: 0.875rem;
   --fs-md: 1rem;      --fs-lg: 1.25rem;   --fs-xl: 1.5rem;    --fs-2xl: 1.75rem;
   --fw-medium: 500;   --fw-semibold: 600; --fw-bold: 700;
-  /* ── Elevation ─────────────────────────────────── */
+  /* Elevation */
   --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.35);
   --shadow-lg: 0 4px 24px rgba(0, 0, 0, 0.4);
-  /* ── Focus ring ─────────────────────────── */
+  /* Focus ring */
   /* --ring-color ≥ 3:1 against --bg-card, --bg-primary and --bg-elevated.
      --ring is a box-shadow value; the global :focus-visible outline uses
      the same width and colour. */
   --ring-color: var(--accent);
   --ring-width: 2px;
   --ring: 0 0 0 var(--ring-width) var(--ring-color);
-  /* ── Aliases for legacy token names still referenced by components ── */
+  /* Aliases for legacy token names still referenced by components */
   --bg-input: var(--surface-input);
   --border-color: var(--border);
 }
 
-/* ── Light theme ──────────────────────────────────────────────────────────── */
+/* Light theme */
 /* Neutral base tinted toward the brand teal (hue ≈187°, low chroma), reads
    "clean studio white", not blue-slate gray. Elevation comes from real
    shadows: the page sits ~5% darker than cards, borders stay visible.
@@ -215,7 +215,7 @@
   --shadow-lg: 0 12px 32px rgba(13, 43, 48, 0.14);
 }
 
-/* ── Scrollbar ────────────────────────────────────────────────────────────── */
+/* Scrollbar */
 /* WebKit (Chrome, Edge, Safari) */
 ::-webkit-scrollbar {
   width: 6px;
@@ -548,7 +548,7 @@ pre {
   margin-bottom: 0;
 }
 
-/* ── Accessibility baselines (WCAG 2.2) ──────────────────────────────────── */
+/* Accessibility baselines (WCAG 2.2) */
 
 /* Visually-hidden but screen-reader-readable. For labels on icon-only/visual
    controls and status regions. */

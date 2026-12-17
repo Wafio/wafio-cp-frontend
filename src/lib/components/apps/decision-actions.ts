@@ -32,8 +32,6 @@ type Decision = Pick<
   | 'body_size'
 >;
 
-// ── cURL ────────────────────────────────────────────────────────────────────
-
 /** POSIX shell single-quoting: `it's` → `'it'\''s'`. */
 export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
@@ -90,7 +88,7 @@ export function curlBodyTruncated(d: Pick<Decision, 'request_body' | 'body_previ
   return d.body_size > 0 && body.length < d.body_size;
 }
 
-// ── Tune a false positive ─────────────────────────────────────────────────
+// Tune a false positive
 
 /**
  * Semantic engine keys a tuning rule may skip: exactly the keys the backend
@@ -239,7 +237,7 @@ export function tuningRuleHref(base: string, projectId: string, draft: TuningDra
   return `${base}/projects/${encodeURIComponent(projectId)}/rules${tuningRuleSearch(draft)}`;
 }
 
-// ── Block the client IP ─────────────────────────────────────────────────────
+// Block the client IP
 
 /** App custom rule that blocks one client IP (field `ip`, operator `equals`). */
 export function blockIpRuleBody(ip: string, d: Pick<Decision, 'id' | 'event_time' | 'uri'>): CreateCustomRuleBody {

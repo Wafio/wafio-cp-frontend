@@ -170,8 +170,6 @@ export function formatRelative(value: TimestampInput, now: TimestampInput = Date
   return diffSeconds >= 0 ? `${amount} ${unit} ago` : `in ${amount} ${unit}`;
 }
 
-// ── Numbers ────────────────────────────────────────────────────────────────
-
 const FULL = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 const COMPACT_UNITS: Array<[number, string]> = [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']];
 
@@ -231,8 +229,6 @@ export function formatPercent(value: number | null | undefined, opts: { input?: 
   return `${trimFixed(pct, opts.digits ?? 1)}%`;
 }
 
-// ── Bytes and rates ────────────────────────────────────────────────────────
-
 const IEC_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'];
 const SI_UNITS = ['B', 'kB', 'MB', 'GB', 'TB', 'PB'];
 
@@ -274,8 +270,6 @@ export function formatBitRate(bitsPerSecond: number | null | undefined): string 
   while (v >= 1000 && i < units.length - 1) { v /= 1000; i++; }
   return `${trimFixed(v, i === 0 || v >= 100 ? 0 : 1)} ${units[i]}`;
 }
-
-// ── Durations ──────────────────────────────────────────────────────────────
 
 export type DurationUnit = 'ns' | 'us' | 'ms' | 's';
 

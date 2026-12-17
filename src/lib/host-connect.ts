@@ -235,8 +235,6 @@ export function hostCredentialName(hostName: string): string {
   return `host-${hostName}`.slice(0, 64);
 }
 
-// ─── One-command enrollment ─────────────────────────────────────────────────
-
 /** Used when GET /agent-connect-info has no `enrollment` (older control plane). */
 export const ENROLL_DEFAULTS: AgentEnrollmentLimits = { window_hours: 24, max_credentials_per_host: 4, cert_validity_days: 365 };
 

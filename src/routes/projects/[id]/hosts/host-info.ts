@@ -179,8 +179,6 @@ export function hostSummary(host: Pick<Host, 'host_info' | 'host_os' | 'host_os_
   };
 }
 
-// ── Labels ────────────────────────────────────────────────────────────────
-
 export interface LabelParseResult {
   labels: Record<string, string>;
   /** Entries that are not key=value, or use an invalid key. */

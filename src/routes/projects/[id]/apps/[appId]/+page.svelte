@@ -73,7 +73,6 @@
   const projectId = $derived(page.params.id ?? '');
   const appId = $derived(page.params.appId ?? '');
 
-  // ── Data ────────────────────────────────────────────────────────────────
   let app = $state<App | null>(null);
   let assignment = $state<AppWAFAssignment | null>(null);
   let agents = $state<FleetAgent[]>([]);
@@ -156,7 +155,7 @@
     app ? routeSummary(route?.listen_host ?? app.listen_host, route?.listen_port ?? app.listen_port, route?.upstream ?? app.upstream_url) : null,
   );
 
-  // ── Tabs (URL) ──────────────────────────────────────────────────────────
+  // Tabs (URL)
   // Maintenance mode is on, or was on during this visit (set by setMaintenance), so its tab
   // stays open without an agent and turning it off does not move the page to another tab.
   let maintenanceSeenFor = $state('');
@@ -171,14 +170,13 @@
     tabValue = tab;
   });
 
-  // ── Delivery settings (Speed, and the status lines of Gateway and Routing) ──
+  // Delivery settings (Speed, and the status lines of Gateway and Routing)
   const delivery = createDeliveryFeed({
     projectId: () => projectId,
     appId: () => appId,
     active: () => app !== null && (tab === 'speed' || tab === 'gateway' || tab === 'routing'),
   });
 
-  // ── Unsaved changes ──────────────────────────────────────────────
   let configDirty = $state(false);
   let maintenanceDirty = $state(false);
   let tlsDirty = $state(false);
@@ -232,7 +230,7 @@
     await navigate(appTabSearch(page.url.searchParams, target));
   }
 
-  // ── Monitoring range and decision filter (URL) ─────────────────────────
+  // Monitoring range and decision filter (URL)
   const range = $derived(readAppRange(page.url.searchParams));
   const feedFilter = $derived(readFeedFilter(page.url.searchParams));
 
@@ -249,7 +247,6 @@
     return `${page.url.pathname}${appTabSearch(search, 'decisions')}`;
   }
 
-  // ── Routing ─────────────────────────────────────────────────────────────
   // A stable object per load: AppRouteForm resets itself when it changes.
   // Derived by the server from proxy_config; the agent route carries them too.
   const proxyWarnings = $derived(app?.proxy_warnings?.length ? app.proxy_warnings : (route?.proxy_warnings ?? []));
@@ -293,7 +290,6 @@
     return null;
   }
 
-  // ── Maintenance ─────────────────────────────────────────────────────────
   // The Maintenance tab owns the switch; the badge and the banner follow it.
   function setMaintenance(enabled: boolean) {
     if (!app) return;
@@ -301,7 +297,7 @@
     if (Boolean(app.maintenance_enabled) !== enabled) app = { ...app, maintenance_enabled: enabled };
   }
 
-  // ── Delete (typed confirmation, owner) ─────────────────────────────────
+  // Delete (typed confirmation, owner)
   let deleteOpen = $state(false);
   let deleting = $state(false);
 

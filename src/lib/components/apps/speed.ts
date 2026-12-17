@@ -29,7 +29,7 @@ const NON_ASCII = /[^\u0000-\u007f]/;
 const ASCII_SPACE = /^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g;
 const trimAscii = (value: string): string => value.replace(ASCII_SPACE, '');
 
-// ── Checks (domain.Compression.Normalize and domain.StaticFiles.Normalize) ─
+// Checks (domain.Compression.Normalize and domain.StaticFiles.Normalize)
 
 export interface SpeedFieldError<F extends string> {
   field: F;
@@ -107,8 +107,6 @@ export function normalizeStaticFiles(input: StaticFilesInput): NormalizedStaticF
   return { settings: { enabled: input.enabled, root, missing, max_age_s: input.max_age_s } };
 }
 
-// ── Forms ──────────────────────────────────────────────────────────────────
-
 /** What the person edits: the size as text, so that an empty field means the default. */
 export interface CompressionForm {
   enabled: boolean;
@@ -152,7 +150,7 @@ export function sameStaticFiles(form: StaticFilesForm, stored: AppStaticFiles): 
   return next !== undefined && next.enabled === stored.enabled && next.root === stored.root && next.missing === stored.missing && next.max_age_s === stored.max_age_s;
 }
 
-// ── Confirm: serving a folder ──────────────────────────────────────────────
+// Confirm: serving a folder
 
 /** Switching on, a new folder, or answering Not found makes files public or stops the application's requests: one confirm first. */
 export function staticRootNeedsConfirm(stored: AppStaticFiles, next: AppStaticFiles): boolean {
@@ -167,7 +165,7 @@ export function staticRootConfirmText(missing: StaticMissing): string {
   return missing === 'not_found' ? `${base} Your application stops receiving requests.` : base;
 }
 
-// ── Texts of the tab ───────────────────────────────────────────────────────
+// Texts of the tab
 
 export const LOADING_TEXT = 'Loading speed settings.';
 export const loadErrorText = (error: string): string => `Could not load the speed settings. ${error}`;
@@ -267,7 +265,7 @@ export function classifySpeedRefusal<F extends string>(error: ApiError | undefin
   return { kind: 'save', message: error?.error || fallback };
 }
 
-// ── What the agent reported ────────────────────────────────────────────────
+// What the agent reported
 
 /** How long the agent gets to answer a save before the line says so. */
 export const NO_ANSWER_AFTER_MS = 2 * 60 * 1000;
@@ -408,8 +406,6 @@ export function pollIntervalMs(d: AppDelivery | null, lastActionAt: number | nul
 export function withSaved(d: AppDelivery, saved: Partial<Pick<AppDelivery, 'compression' | 'static_files' | 'cache'>>, generation: number | null): AppDelivery {
   return { ...d, ...saved, generation: generation ?? d.generation };
 }
-
-// ── Numbers in words ───────────────────────────────────────────────────────
 
 /** The lines under Compression: what was compressed in the last hour, and what could not be. Empty without a report. */
 export function compressionNumbers(stats: AppCompressionStats | null): string[] {

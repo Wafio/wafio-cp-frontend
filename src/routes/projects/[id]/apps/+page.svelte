@@ -118,7 +118,6 @@
     { key: 'updated', label: 'Updated', nowrap: true },
   ];
 
-  // ── New application ─────────────────────────────────────────────────────
   let createOpen = $state(false);
   let createDirty = $state(false);
   let createInitial = $state<RouteForm>(emptyRouteForm());

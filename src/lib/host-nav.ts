@@ -29,8 +29,6 @@ export interface HostLike {
   host_key_prefix?: string;
 }
 
-// ── Loading every host ────────────────────────────────────────────────────
-
 export const HOST_PAGE_SIZE = 100;
 /** Safety stop: 50 pages × 100 = 5,000 hosts. */
 const MAX_PAGES = 50;
@@ -60,8 +58,6 @@ export async function fetchAllHosts<H>(
   }
   return { hosts: all, error: null };
 }
-
-// ── Search ────────────────────────────────────────────────────────────────
 
 export function isPickable(host: HostLike): boolean {
   return host.status !== 'revoked';
@@ -107,7 +103,7 @@ export function sortHosts<H extends HostLike>(hosts: readonly H[]): H[] {
   );
 }
 
-// ── Remembered host (per project, per browser) ────────────────────────────
+// Remembered host (per project, per browser)
 
 export function lastHostKey(projectId: string): string {
   return `wafio.lastHost.${projectId}`;
@@ -166,8 +162,6 @@ export function resolveInitialHost<H extends HostLike>(opts: {
   }
   return null;
 }
-
-// ── URLs ──────────────────────────────────────────────────────────────────
 
 /**
  * The host the current project route is about: `?host=<id>` or the

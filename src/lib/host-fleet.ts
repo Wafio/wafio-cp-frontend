@@ -25,7 +25,7 @@ import { filterHosts } from './host-nav';
 import { hasUnsafeChars } from './validation';
 import type { ReadonlyURLSearchParams } from '$app/state';
 
-// ── Filters (URL state) ───────────────────────────────────────────────────
+// Filters (URL state)
 
 export const HOST_STATUSES = ['online', 'pending', 'offline', 'revoked'] as const;
 export const FIREWALL_STATES: readonly FleetFirewallState[] = ['enforce', 'monitor', 'off', 'not_running', 'no_agent', 'unknown'];
@@ -130,8 +130,6 @@ export function labelFacets(hosts: readonly Pick<FleetHost, 'labels'>[]): LabelF
   return [...counts.values()].sort((a, b) => a.key.localeCompare(b.key) || a.value.localeCompare(b.value, undefined, { numeric: true }));
 }
 
-// ── KPI strip ─────────────────────────────────────────────────────────────
-
 export interface FleetCounts {
   hosts: number;
   online: number;
@@ -159,8 +157,6 @@ export function fleetCounts(hosts: readonly FleetHost[]): FleetCounts {
 export function hasOutdatedAgent(host: Pick<FleetHost, 'protection'>): boolean {
   return host.protection.agents.host?.outdated === true || host.protection.agents.waf.outdated === true;
 }
-
-// ── Selection ─────────────────────────────────────────────────────────────
 
 export type HeaderCheckState = 'all' | 'some' | 'none';
 
@@ -198,7 +194,7 @@ export function pruneSelection(selected: readonly string[], hosts: readonly Pick
   return next.length === selected.length ? (selected as string[]) : next;
 }
 
-// ── Apply: firewall rule → request ────────────────────────────────────────
+// Apply: firewall rule → request
 
 export type FirewallApplyPayload = { op: FirewallApplyOp; entries?: FirewallApplyEntry[]; policies?: FirewallApplyPortPolicy[] };
 
@@ -281,7 +277,7 @@ export function describeRemove(request: FirewallRemove): string {
   }
 }
 
-// ── Apply: targets, chunks, results ──────────────────────────────────────
+// Apply: targets, chunks, results
 
 /** Most host ids one apply request takes. */
 export const MAX_APPLY_HOSTS = 1000;
@@ -401,8 +397,6 @@ export function hostCountPhrase(n: number): string {
   return `${n} ${n === 1 ? 'host' : 'hosts'}`;
 }
 
-// ── Target hints ─────────────────────────────────────────────────────────
-
 export interface TargetHint {
   tone: 'warning' | 'info' | 'neutral';
   text: string;
@@ -431,8 +425,6 @@ export function targetHints(
   }
   return hints;
 }
-
-// ── Text ─────────────────────────────────────────────────────────────────
 
 export const FIREWALL_STATE_TEXT: Record<FleetFirewallState, string> = {
   enforce: 'Enforcing',
@@ -510,7 +502,7 @@ export function applyCodeText(code: string): string {
   return SKIP_TEXT[code] ?? '';
 }
 
-// ── Label edits (POST /hosts/labels) ─────────────────────────────────────
+// Label edits (POST /hosts/labels)
 
 export const LABEL_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,62}$/;
 export const MAX_LABEL_VALUE = 128;

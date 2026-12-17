@@ -81,6 +81,26 @@ export interface Poller {
   setIntervalMs(ms: number): void;
 }
 
+interface PollStatus {
+  lastError: unknown;
+}
+
+/** One run of the poll function; an aborted run leaves the status alone. */
+async function runPoll(fn: PollFn, run: AbortController, status: PollStatus, onError: PollerOptions['onError']): Promise<void> {
+  try {
+    await fn(run.signal);
+    if (!run.signal.aborted) status.lastError = null;
+  } catch (error) {
+    if (run.signal.aborted) return;
+    status.lastError = error;
+    try {
+      onError?.(error);
+    } catch {
+      // An error handler must not stop the poller.
+    }
+  }
+}
+
 export function createPoller(fn: PollFn, intervalMs: number, opts: PollerOptions = {}): Poller {
   const timers = opts.timers ?? defaultTimers;
   const visibility = opts.visibility === undefined ? defaultVisibility() : opts.visibility;
@@ -132,39 +152,28 @@ export function createPoller(fn: PollFn, intervalMs: number, opts: PollerOptions
     resolve?.();
   };
 
+  const finishRun = (run: AbortController) => {
+    if (controller === run) controller = null;
+    current = null;
+    status.inFlight = false;
+    status.lastRunAt = now();
+    if (queued) {
+      const resolve = resolveQueued;
+      queued = null;
+      resolveQueued = null;
+      if (!disposed && running) void execute().then(() => resolve?.());
+      else resolve?.();
+      return;
+    }
+    schedule(interval);
+  };
+
   function execute(): Promise<void> {
     clearTimer();
     const run = new AbortController();
     controller = run;
     status.inFlight = true;
-    const promise = (async () => {
-      try {
-        await fn(run.signal);
-        if (!run.signal.aborted) status.lastError = null;
-      } catch (error) {
-        if (run.signal.aborted) return;
-        status.lastError = error;
-        try {
-          opts.onError?.(error);
-        } catch {
-          // An error handler must not stop the poller.
-        }
-      }
-    })().finally(() => {
-      if (controller === run) controller = null;
-      current = null;
-      status.inFlight = false;
-      status.lastRunAt = now();
-      if (queued) {
-        const resolve = resolveQueued;
-        queued = null;
-        resolveQueued = null;
-        if (!disposed && running) void execute().then(() => resolve?.());
-        else resolve?.();
-        return;
-      }
-      schedule(interval);
-    });
+    const promise = runPoll(fn, run, status, opts.onError).finally(() => finishRun(run));
     current = promise;
     return promise;
   }

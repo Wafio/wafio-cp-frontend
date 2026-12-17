@@ -87,24 +87,22 @@
   ];
   const ACTION_LABEL: Record<string, string> = { block: 'Block', allow: 'Allow', challenge: 'Challenge', log: 'Log' };
 
-  // ── Applications ──
   let apps: App[] = $state([]);
   let appsLoading = $state(true);
   let appsError = $state('');
   let appsReload = $state(0);
 
-  // ── The application's WAF agent: what it can run decides some warnings below ──
+  // The application's WAF agent: what it can run decides some warnings below
   let appAgent = $state<AppWAFAssignment | null>(null);
   // Only an explicit false changes anything; no agent assigned or an older control plane is unknown.
   const scriptWarning = $derived(scriptRulesWarning(appAgent?.script_rules, 'app'));
 
-  // ── Rules ──
   let rules: RuleRow[] = $state([]);
   let rulesLoading = $state(false);
   let rulesError = $state('');
   let loadEpoch = 0;
 
-  // ── Filters (app, type, action, sort and search live in the URL) ──
+  // Filters (app, type, action, sort and search live in the URL)
   const ACTION_FILTERS: readonly ActionFilter[] = ['all', 'block', 'allow', 'challenge', 'log'];
   const SORT_KEYS: readonly SortKey[] = ['priority', 'name', 'newest'];
   const ACTION_FILTER_OPTIONS: { value: ActionFilter; label: string }[] = [
@@ -142,7 +140,6 @@
   });
   const selectedApp = $derived(apps.find((a) => a.id === selectedAppId));
 
-  // ── Dialogs ──
   let modalOpen = $state(false);
   let modalMode = $state<CustomRuleModalMode>('create');
   let modalRule = $state<CustomRule | null>(null);
@@ -151,7 +148,6 @@
   let togglingId = $state<string | null>(null);
   let pendingConfirm = $state<{ risk: RuleRisk; resolve: (ok: boolean) => void } | null>(null);
 
-  // ── Import ──
   let importInput: HTMLInputElement | null = $state(null);
   let importOpen = $state(false);
   let importRows = $state<ImportRow[]>([]);
@@ -251,7 +247,6 @@
 
   const regexBroken = $derived(rules.filter((r) => ruleRegexError(r) !== ''));
 
-  // ── Derived list ──
   function matchesType(r: RuleRow): boolean {
     switch (typeFilter) {
       case 'enabled':
@@ -309,7 +304,6 @@
   });
   const filtersActive = $derived(Boolean(searchQuery.trim()) || typeFilter !== 'all' || actionFilter !== 'all');
 
-  // ── Summaries ──
   function conditionText(c: CustomRuleCondition): string {
     const op = c.operator === 'matches' || c.operator === 'regex' ? 'matches regex' : c.operator.replace(/_/g, ' ');
     const value = c.operator === 'exists' ? '' : ` "${c.value}"`;
@@ -334,7 +328,7 @@
     return lines.slice(0, 2).join(' ') || 'Empty script';
   }
 
-  // ── Confirmation (tiers from rule-risk) ──
+  // Confirmation (tiers from rule-risk)
   function askConfirm(risk: RuleRisk): Promise<boolean> {
     return new Promise((resolve) => {
       pendingConfirm = { risk, resolve };
@@ -347,7 +341,6 @@
     pending?.resolve(ok);
   }
 
-  // ── Actions ──
   function openEditor(mode: CustomRuleModalMode, rule: CustomRule | null = null) {
     if (!canConfigure || !selectedAppId) return;
     modalMode = mode;

@@ -42,8 +42,6 @@ export const SEVERITIES: readonly Severity[] = ['critical', 'high', 'medium', 'l
 
 const norm = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCase() : '');
 
-// ── Severity ────────────────────────────────────────────────────────────────
-
 const SEVERITY_ALIASES: Record<string, Severity> = {
   critical: 'critical',
   crit: 'critical',
@@ -90,7 +88,7 @@ export function severityRank(sev: unknown): number {
   return s ? 4 - SEVERITIES.indexOf(s) : -1;
 }
 
-// ── Decision actions (verdicts) ────────────────────────────────────────────
+// Decision actions (verdicts)
 
 const ACTION_VERDICTS: Record<string, VerdictTone> = {
   // WAF decisions (WAFDecision.action) and custom-rule actions
@@ -140,8 +138,6 @@ export function enforcementTone(action: unknown): 'block' | 'log' | 'info' | 'ne
   }
 }
 
-// ── Audit log ───────────────────────────────────────────────────────────────
-
 /**
  * Tone for an audit-log action (`app.created`, `credential.revoked` …). Audit
  * verbs are not decisions, so they never use the verdict colours or the
@@ -165,8 +161,6 @@ export function auditOutcomeTone(outcome: unknown): 'danger' | 'neutral' {
   return norm(outcome) === 'success' ? 'neutral' : 'danger';
 }
 
-// ── Status ──────────────────────────────────────────────────────────────────
-
 const STATUS_ALIASES: Record<string, StatusTone> = {
   online: 'status-online',
   connected: 'status-online',
@@ -189,8 +183,6 @@ export function statusTone(status: string | boolean | null | undefined): StatusT
   return STATUS_ALIASES[norm(status)] ?? 'neutral';
 }
 
-// ── Configuration warnings ──────────────────────────────────────────────────
-
 /**
  * Tone for a derived configuration warning such as an app's proxy_warnings
  * (TRUSTED_PROXIES_UNSET, TRUSTED_PROXIES_IGNORED): the generic
@@ -200,8 +192,6 @@ export function statusTone(status: string | boolean | null | undefined): StatusT
 export function configWarningTone(code: string | null | undefined): 'warning' | 'neutral' {
   return code ? 'warning' : 'neutral';
 }
-
-// ── Protection mode ─────────────────────────────────────────────────────────
 
 /**
  * Tone for a WAF route/app protection mode. Block mode is its own tone
@@ -220,8 +210,6 @@ export function modeTone(mode: 'block' | 'monitor' | 'enforce' | (string & {}) |
       return 'neutral';
   }
 }
-
-// ── Categorical ─────────────────────────────────────────────────────────────
 
 /** Categorical tone by slot (0-based), in fixed order; slots past 7 fold to neutral, never cycle. */
 export function categoricalTone(index: number): CategoricalTone | 'neutral' {
@@ -256,7 +244,7 @@ export function allowlistBadgeTone(badge: 'ports' | 'lockout-escape'): 'neutral'
   return badge === 'lockout-escape' ? 'info' : 'neutral';
 }
 
-// ── Host fleet protection states ────────────────────────────────────────────
+// Host fleet protection states
 
 /**
  * Tone for a host's firewall protection state (host fleet): enforce/monitor are

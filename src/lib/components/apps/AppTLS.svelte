@@ -117,7 +117,6 @@
   const uid = $props.id();
   const BLANK: AppTLSInput = { mode: 'proxy', hosts: [], listen: '', redirect_listen: '', source: '', canonical_host: '' };
 
-  // ── Data ────────────────────────────────────────────────────────────────
   const seed = untrack(() => initial ?? null);
   let loaded = $state<AppTLSState | null>(seed);
   let loading = $state(!seed);
@@ -185,7 +184,6 @@
     if (loaded) poller.setIntervalMs(pollIntervalMs(loaded, assigned, lastActionAt, Date.now()));
   });
 
-  // ── Form state ──────────────────────────────────────────────────────────
   let attempted = $state(false);
   let touched = $state<Partial<Record<TLSField, boolean>>>({});
   let serverError = $state<{ field: 'hosts' | 'listen' | 'redirect_listen' | 'source' | 'canonical_host'; message: string; sent: string } | null>(null);
@@ -265,7 +263,6 @@
     touched[field] = true;
   }
 
-  // ── Dialogs ─────────────────────────────────────────────────────────────
   const checks = $derived(
     confirm === 'gateway' && loaded
       ? gatewayChecks({ input, certificate: loaded.certificate, supported: loaded.agent_supported, hostBound: loaded.agent_host_bound, assigned, trust, agent: agentName, now: Date.now() })
@@ -283,7 +280,6 @@
   const CHECK_LABEL: Record<CheckState, string> = { passed: 'Passed', failed: 'Failed', warning: 'Warning', unknown: 'Not known' };
   const CHECK_TONE = { passed: 'success', failed: 'danger', warning: 'warning', unknown: 'neutral' } as const;
 
-  // ── Saving ──────────────────────────────────────────────────────────────
   function requestSave() {
     if (!canConfigure || busy || !loaded) return;
     attempted = true;
@@ -375,7 +371,6 @@
     if (confirm === null) void focusFormError(root);
   }
 
-  // ── The certificate ─────────────────────────────────────────────────────
   async function requestCertificate() {
     if (!canConfigure || busy || !loaded) return;
     busy = true;
