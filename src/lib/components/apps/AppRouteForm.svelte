@@ -32,8 +32,10 @@
     DEFAULT_FCGI_INDEX,
     FCGI_INDEX_HINT,
     FCGI_KEEP_CONN_HINT,
+    KEEP_UPLOADS_HINT,
     PROXY_DEFAULTS,
     PROXY_LIMITS,
+    bodySpoolLine,
     cloneRouteForm,
     cloudflareHint,
     hasProxyErrors,
@@ -61,6 +63,7 @@
     hiddenHeaderValues = false,
     prefixLine = null,
     prefixLocked = false,
+    bodySpool = undefined,
     dirty = $bindable(false),
     onsubmit,
     oncancel = undefined,
@@ -86,6 +89,8 @@
     prefixLine?: PartLine | null;
     /** The agent is too old for a path prefix and none is saved: the field cannot be filled in. */
     prefixLocked?: boolean;
+    /** The assigned agent obeys proxy_config.body_spool: false = it is older, null = never connected, absent = unknown. */
+    bodySpool?: boolean | null;
     dirty?: boolean;
     /** Saves the form; resolves to an error message, or nothing on success. */
     onsubmit: (form: RouteForm) => Promise<string | null | void>;
@@ -355,7 +360,7 @@
     <details class="advanced" bind:open={advancedOpen}>
       <summary>
         Proxy settings
-        <span class="advanced-summary">Timeouts, size limits, Host header, path prefix, forwarded headers, header rules, path encoding</span>
+        <span class="advanced-summary">Timeouts, size limits, large uploads, Host header, path prefix, forwarded headers, header rules, path encoding</span>
       </summary>
       <div class="advanced-body">
         <section class="advanced-group" aria-labelledby={`${uid}-timeouts`}>
@@ -416,6 +421,10 @@
             <Field label="Write buffer" id={fid('proxy.writeBuf')} error={shown['proxy.writeBuf']} hint="1 KiB – 1 MiB. Default 16 KiB.">
               {#snippet children(c)}<ByteSizeInput control={c} bind:value={form.proxy.writeBuf} placeholder="16 KiB" />{/snippet}
             </Field>
+            <div class="span-full">
+              <Switch bind:checked={form.proxy.keepUploadsInMemory} label="Keep large uploads in memory" hint={KEEP_UPLOADS_HINT} />
+              <PartStatus line={bodySpoolLine(bodySpool)} />
+            </div>
           </div>
         </section>
 

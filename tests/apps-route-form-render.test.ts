@@ -3,7 +3,7 @@
 import './support/runes';
 import './support/ssr';
 import { describe, expect, test } from 'bun:test';
-import { cloudflareHint, emptyPathUpstream, emptyRouteForm } from '../src/lib/components/apps/route-model';
+import { cloudflareHint, emptyPathUpstream, emptyRouteForm, proxyFormFrom } from '../src/lib/components/apps/route-model';
 import { renderComponent } from './support/ssr';
 
 // The UI barrel pulls in PageHeader, which reads `dev` from SvelteKit.
@@ -129,5 +129,25 @@ describe('Backends by path', () => {
     const html = await renderComponent(AppRouteForm, { initial, onsubmit: async () => null } as never);
     expect(html).toContain('Backend 1: /ws');
     expect(html).toContain('value="/ws"');
+  });
+});
+
+describe('Keep large uploads in memory', () => {
+  const draw = (stored: object, props: object = {}) => {
+    const initial = { ...emptyRouteForm(), proxy: proxyFormFrom(stored) };
+    return renderComponent(AppRouteForm, { initial, onsubmit: async () => null, ...props } as never);
+  };
+  const tag = (html: string) => /Keep large uploads in memory<\/label>[\s\S]*?(<button[^>]*role="switch"[^>]*>)/.exec(html)?.[1] ?? '';
+
+  test('shows the stored value and states the trade', async () => {
+    expect(tag(await draw({}))).toContain('aria-checked="false"');
+    expect(tag(await draw({ body_spool: false }))).toContain('aria-checked="true"');
+    expect(await draw({})).toContain('twenty of 64 MiB take over 1 GiB');
+  });
+
+  test('says when the agent is older or has not reported, and nothing otherwise', async () => {
+    expect(await draw({}, { bodySpool: false })).toContain('until the agent is upgraded');
+    expect(await draw({}, { bodySpool: null })).toContain('has not reported yet whether it writes long uploads');
+    for (const bodySpool of [true, undefined]) expect(await draw({}, { bodySpool })).not.toContain('WAF agent of this application');
   });
 });
