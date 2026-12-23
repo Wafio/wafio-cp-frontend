@@ -19,6 +19,7 @@
   import Spinner from '#lib/components/ui/Spinner.svelte';
   import HostConfigEvidence from '#lib/components/HostConfigEvidence.svelte';
   import MapCapacity from './MapCapacity.svelte';
+  import { coverageNotes } from './guard-codes';
   import type { KpiItem, DataTableColumn } from '#lib/components/ui/types.js';
   import type { TimeRangeKey } from '#lib/components/ui/time-range.js';
   import type { EBPFMetrics, EBPFStatus, FirewallAnalytics, FirewallDropsSummary, FirewallTopIPRow } from '#lib/api.js';
@@ -83,6 +84,8 @@
     { key: 'egress', label: 'Egress blocklist' },
   ] as const;
   type ReasonKey = (typeof REASONS)[number]['key'];
+
+  const notes = $derived(coverageNotes(status));
 
   // A failed drops request falls back to the analytics figures, never to "no drops".
   const drops = $derived<FirewallDropsSummary | null>(dropsSummary ?? analytics?.drops_current ?? null);
@@ -336,15 +339,15 @@
     <summary>
       <h2 class="quality-title">Data quality and delivery</h2>
       <span class="fw-muted quality-signals">
-        {#if status.coverage_warnings?.length}{formatCount(status.coverage_warnings.length, 'coverage note')} · {/if}
+        {#if notes.length}{formatCount(notes.length, 'coverage note')} · {/if}
         {#if mapsFull > 0}{formatCount(mapsFull, 'map')} full · {/if}
         {#if status.telemetry_delivery}{formatNumber(status.telemetry_delivery.pending_batches)} pending · {formatNumber(status.telemetry_delivery.dropped_events)} discarded · {/if}
         would-drop {metrics?.would_drop_packets !== undefined ? formatNumber(metrics.would_drop_packets) : 'unknown'}
       </span>
     </summary>
     <div class="quality-body">
-      {#if status.coverage_warnings?.length}
-        <Alert tone="warning" compact title="Coverage notes" message={status.coverage_warnings.join('; ')} />
+      {#if notes.length}
+        <Alert tone="warning" compact title="Coverage notes" message={notes.join('; ')} />
       {/if}
       {#if status.telemetry_delivery}
         <p>Agent memory queue: {formatNumber(status.telemetry_delivery.pending_batches)} batches ({formatBytes(status.telemetry_delivery.pending_bytes)}) pending; {formatNumber(status.telemetry_delivery.process_accepted_batches)} batches accepted by the control-plane process; {formatNumber(status.telemetry_delivery.dropped_batches)} batches ({formatNumber(status.telemetry_delivery.dropped_events)} unconfirmed events) discarded. Send failures: {status.telemetry_send_failures !== undefined ? formatNumber(status.telemetry_send_failures) : 'unknown'}. Acceptance is not durable storage; a restart or queue expiry can lose data.</p>

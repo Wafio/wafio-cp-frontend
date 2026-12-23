@@ -467,7 +467,7 @@ const DEGRADED_TEXT: Record<string, string> = {
   coverage_warnings: 'Coverage warnings reported',
 };
 
-/** Text for a `degraded_reasons` code; `bundle_refused:<CODE>` and `geo_degraded:<CODE>` keep their code. */
+/** Text for a `degraded_reasons` code; what follows `bundle_refused:`, `geo_degraded:` and `firewall_not_running:` is kept. */
 export function degradedReasonText(reason: string): string {
   const colon = reason.indexOf(':');
   if (colon > 0) {
@@ -475,6 +475,7 @@ export function degradedReasonText(reason: string): string {
     const code = reason.slice(colon + 1);
     if (head === 'bundle_refused') return `Policy refused by the agent's lockout guard (${code})`;
     if (head === 'geo_degraded') return `Geo policy not enforced (${code})`;
+    if (head === 'firewall_not_running') return `Firewall not running: ${code}`;
   }
   return DEGRADED_TEXT[reason] ?? reason;
 }

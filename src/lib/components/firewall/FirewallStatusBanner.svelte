@@ -16,7 +16,7 @@
   import type { StatusKind } from '#lib/components/ui/types.js';
   import type { EBPFMetrics, EBPFStatus } from '#lib/api.js';
   import { formatDuration, formatNumber } from '#lib/format.js';
-  import { bundleStateNotes } from './guard-codes';
+  import { bundleStateNotes, nextTryText } from './guard-codes';
 
   let {
     status,
@@ -49,8 +49,10 @@
     if (status.running) return { dot: 'offline', label: 'Agent offline, last known state: active', detail: 'Rules stay loaded in the kernel, but this page cannot see current traffic.' };
     if (online && neverReported) return { dot: 'degraded', label: 'No status from this host yet', detail: 'The agent is connected. If this does not change, restart it with --ebpf to attach XDP/TC.' };
     if (neverReported) return { dot: 'offline', label: status.agent_last_seen ? 'Agent offline' : 'Agent has never connected', detail: 'Install or restart the host agent to manage its firewall.' };
-    return { dot: 'disabled', label: 'Firewall stopped', detail: 'The agent reports that XDP/TC programs are not attached.' };
+    return { dot: 'disabled', label: 'Firewall stopped', detail: status.down_reason || 'The agent reports that XDP/TC programs are not attached.' };
   });
+  // Only a connected agent's time is worth showing; the page's status poll keeps it current.
+  const nextTry = $derived(!status.running && online ? nextTryText(status.next_retry_at) : '');
   const monitorOnly = $derived(status.config?.global?.monitor_only);
   // Firewall policy delivery: refused by the agent's guard, saved policy, DNS relaxed.
   const policyNotes = $derived(bundleStateNotes(status.bundle_status?.ebpf_state));
@@ -61,6 +63,7 @@
   <div class="banner-main">
     <StatusDot status={view.dot} label={view.label} pulse={view.dot === 'online'} />
     <p class="banner-detail">{view.detail}</p>
+    {#if nextTry}<p class="banner-detail">{nextTry}</p>{/if}
     <dl class="banner-meta">
       {#if status.agent_name}<div><dt>Agent</dt><dd><code>{status.agent_name}</code></dd></div>{/if}
       {#if status.interface}<div><dt>Interface</dt><dd><code>{status.interface}</code></dd></div>{/if}
@@ -106,7 +109,7 @@
   .banner { display: grid; gap: var(--sp-3); padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-card); }
   .banner-main { display: grid; gap: var(--sp-2); min-width: 0; }
   .banner-main :global(.ui-status) { font-size: var(--fs-base); font-weight: var(--fw-semibold); }
-  .banner-detail { margin: 0; font-size: var(--fs-sm); color: var(--text-secondary); }
+  .banner-detail { margin: 0; font-size: var(--fs-sm); color: var(--text-secondary); overflow-wrap: anywhere; }
   .banner-meta { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-5); margin: 0; }
   .banner-meta div { display: flex; gap: var(--sp-2); font-size: var(--fs-xs); }
   .banner-meta dt { color: var(--text-muted); }
