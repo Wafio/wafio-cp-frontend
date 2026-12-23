@@ -40,8 +40,21 @@ describe('lsmSummary', () => {
 
 describe('killBlocking', () => {
   const kill = { id: 7, action: 'kill', enabled: true };
+  const standardText = { label: 'Blocks, then kills', help: 'The kernel fails the matching operation before it takes effect (BPF-LSM), then the process is killed.' };
   test('a Kill policy the host compiled blocks, then kills', () => {
-    expect(killBlocking(kill, blocking)?.label).toBe('Blocks, then kills');
+    expect(killBlocking(kill, blocking)).toEqual(standardText);
+    expect(killBlocking({ ...kill, enforcement_coverage: 'standard' }, blocking)).toEqual(standardText);
+  });
+  test('with full coverage it says the added calls are killed after they run, not blocked', () => {
+    const full = { ...kill, enforcement_coverage: 'full' as const };
+    const text = {
+      label: 'Blocks or kills',
+      help: 'The kernel fails the operations standard coverage matches before they take effect (BPF-LSM), then the process is killed. The calls full coverage adds, such as setresuid instead of setuid or a link instead of a rename, are not blocked: the kill follows the call.',
+    };
+    expect(killBlocking(full, { ...blocking, enforcement_coverage_supported: true })).toEqual(text);
+    // Offline agent: support is unknown, the stored choice counts.
+    expect(killBlocking(full, { ...blocking, enforcement_coverage_supported: null })).toEqual(text);
+    expect(killBlocking(full, { ...blocking, enforcement_coverage_supported: false })).toEqual(standardText);
   });
   test('a Kill policy the kernel cannot match only kills', () => {
     expect(killBlocking({ ...kill, id: 8 }, blocking)?.label).toBe('Kills only');
