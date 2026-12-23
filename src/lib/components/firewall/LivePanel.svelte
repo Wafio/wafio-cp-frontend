@@ -5,6 +5,7 @@
 -->
 <script lang="ts">
   import { eventReasonLabel } from './geo-policy';
+  import { icmpTypeText } from './rules';
   import './controls.css';
   import Icon from 'svelte-awesome/components/Icon.svelte';
   import refresh from 'svelte-awesome/icons/refresh';
@@ -162,7 +163,7 @@
             {:else if column.key === 'reason'}{eventReasonLabel(row)}
             {:else if column.key === 'src'}<code class="fw-mono">{row.src_ip}:{row.src_port}</code>
             {:else if column.key === 'dst'}<code class="fw-mono">{row.dst_ip}:{row.dst_port}</code>
-            {:else if column.key === 'proto'}<Badge tone={protocolTone(row.proto)}>{row.proto}</Badge>
+            {:else if column.key === 'proto'}<Badge tone={protocolTone(row.proto)}>{row.proto}</Badge>{#if row.icmp_type != null}<span class="fw-muted live-icmp">{icmpTypeText(row.proto, row.icmp_type)}</span>{/if}
             {:else if column.key === 'pkt_len'}{formatBytes(row.pkt_len)}
             {:else if column.key === 'tcp_flags'}<span class="fw-mono">{row.tcp_flags || 'n/a'}</span>{/if}
           {/snippet}
@@ -209,4 +210,5 @@
   .live-filters { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-3) 0; }
   .live-filters .fw-input { width: min(100%, 280px); }
   .live-filters :global(.live-action) { min-width: 9rem; }
+  .live-icmp { margin-left: var(--sp-2); }
 </style>

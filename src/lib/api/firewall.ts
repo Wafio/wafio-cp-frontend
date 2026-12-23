@@ -208,6 +208,8 @@ export interface EBPFEvent {
   rule_id?: number;
   /** Geo drops: "allow" when the host runs geo allow mode. */
   geo_mode?: string;
+  /** ICMP and ICMPv6 events only, 0 (echo reply) included; absent from older agents. */
+  icmp_type?: number;
 }
 
 export interface FirewallTopIPRow {

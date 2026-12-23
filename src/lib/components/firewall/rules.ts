@@ -109,6 +109,23 @@ export function portRuleLabel(rule: Pick<EBPFPortPolicy, 'port' | 'proto'>): str
   return proto === 'any' ? `${rule.port}/any` : `${rule.port}/${proto}`;
 }
 
+const ICMP_TYPES: Record<number, string> = {
+  0: 'echo reply', 3: 'destination unreachable', 5: 'redirect', 8: 'echo request', 9: 'router advertisement',
+  10: 'router solicitation', 11: 'time exceeded', 12: 'parameter problem', 13: 'timestamp request', 14: 'timestamp reply',
+};
+const ICMPV6_TYPES: Record<number, string> = {
+  1: 'destination unreachable', 2: 'packet too big', 3: 'time exceeded', 4: 'parameter problem', 128: 'echo request',
+  129: 'echo reply', 130: 'multicast listener query', 131: 'multicast listener report', 132: 'multicast listener done',
+  133: 'router solicitation', 134: 'router advertisement', 135: 'neighbor solicitation', 136: 'neighbor advertisement',
+  137: 'redirect', 143: 'multicast listener report v2',
+};
+
+/** "echo request (type 8)"; the number alone for a type without a common name. */
+export function icmpTypeText(proto: string, type: number): string {
+  const name = (proto.toLowerCase() === 'icmpv6' ? ICMPV6_TYPES : ICMP_TYPES)[type];
+  return name ? `${name} (type ${type})` : `type ${type}`;
+}
+
 /** A port rule that neither carries a TTL nor an expiry. */
 export function isPermanentPortRule(rule: Pick<EBPFPortPolicy, 'ttl_ms' | 'expires_at'>): boolean {
   return (rule.ttl_ms ?? 0) === 0 && !rule.expires_at;
