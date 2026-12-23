@@ -49,7 +49,7 @@ const LEGACY_METHODS = ['rule_based', 'hybrid'];
 const AGENT_PLAIN_FLAGS = [
   'truncated', 'field_cap', 'query_cap', 'body_binary', 'body_binary_text', 'body_decompress_limit', 'body_decompress_error',
   'body_decompress_budget', 'header_count', 'header_len', 'headers_unscanned', 'engine_panic', 'parse_budget', 'regex_budget',
-  'script_timeout', 'script_error',
+  'script_timeout', 'script_error', 'rule_body_unread', 'rule_value_limit',
 ];
 // Flags that carry a value: engine_disabled:<key> (keys: disabled_key_from_reason of crates/engine-api/src/engine_set.rs,
 // fourteen engines and header_injection), engine_weakened:<key> (any of the twenty keys of

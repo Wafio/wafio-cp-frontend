@@ -9,6 +9,8 @@ export interface CustomRuleCondition {
   case_sensitive?: boolean;
   transforms?: string[];
   body_scope?: 'all' | 'key' | 'value'; // json fields only
+  /** The condition also holds for any one value of its target. Absent = false; an update without it keeps the stored value. */
+  each_value?: boolean;
 }
 
 export interface CustomRuleTuningEffect {
@@ -73,6 +75,8 @@ export interface CustomRule {
    * Agents drop such a rule at bundle load.
    */
   regex_error?: string;
+  /** Update answer only: which conditions lost each_value because the request did not send it. */
+  each_value_note?: string;
 }
 
 export interface CreateCustomRuleBody {
@@ -125,13 +129,15 @@ export function validateCustomGUIRule(
   conditions: CustomRuleCondition[],
   condition_logic: string,
   action: string,
-  sample_request?: Record<string, unknown>
+  sample_request?: Record<string, unknown>,
+  /** The stored rule being edited. */
+  rule_id?: string
 ) {
   return api<CustomRuleDryRunResult>(
     `/api/projects/${projectId}/apps/${appId}/custom-rules/validate-gui`,
     {
       method: 'POST',
-      body: JSON.stringify({ conditions, condition_logic, action, sample_request }),
+      body: JSON.stringify({ conditions, condition_logic, action, sample_request, rule_id }),
     }
   );
 }

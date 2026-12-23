@@ -46,7 +46,7 @@
   );
 
   function addScopeCondition() {
-    tuning.scopeConditions = [...tuning.scopeConditions, emptyConditionRow()];
+    tuning.scopeConditions = [...tuning.scopeConditions, emptyConditionRow(false)];
   }
 
   function removeScopeCondition(id: string) {

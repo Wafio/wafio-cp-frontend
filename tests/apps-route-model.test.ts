@@ -11,6 +11,7 @@ import {
   TIMEOUT_UNLIMITED,
   agentRouteBodyFrom,
   appCreateBodyFrom,
+  bodySpoolLine,
   appUpdateBodyFrom,
   checkPathUpstreamUrl,
   checkStripPathPrefix,
@@ -570,5 +571,42 @@ describe('validation', () => {
     const many = Array.from({ length: 33 }, (_, i) => ({ action: 'remove' as const, name: `X-${i}`, value: '' }));
     expect(validateHeaderRules(many)).toContain('At most 32');
     expect(validateHeaderRules([{ action: 'set', name: 'X-Big', value: 'v'.repeat(9000) }])).toContain('too large');
+  });
+});
+
+describe('Keep large uploads in memory', () => {
+  const sent = (stored: object, keep?: boolean) => {
+    const form = emptyRouteForm();
+    form.proxy = proxyFormFrom(stored);
+    if (keep !== undefined) form.proxy.keepUploadsInMemory = keep;
+    return proxyConfigFrom(form.proxy);
+  };
+
+  test('turning it on sends false, and turning the files on again sends true', () => {
+    expect(sent({}, true).body_spool).toBe(false);
+    expect(sent({ body_spool: false }, false).body_spool).toBe(true);
+  });
+
+  test('a stored value is written back and an app without one gains none', () => {
+    expect(sent({ body_spool: false }).body_spool).toBe(false);
+    expect(sent({ body_spool: true }).body_spool).toBe(true);
+    for (const stored of [{}, { body_spool: null }]) expect('body_spool' in sent(stored)).toBe(false);
+    expect('body_spool' in proxyConfigFrom(emptyRouteForm().proxy)).toBe(false);
+  });
+
+  test('a new application with it on gets the follow-up save that carries it', () => {
+    const form = emptyRouteForm();
+    form.listenPort = null;
+    form.proxy.keepUploadsInMemory = true;
+    expect(needsAppUpdateAfterCreate(form)).toBe(true);
+    expect(agentRouteBodyFrom(form).proxy_config.body_spool).toBe(false);
+  });
+
+  test('the line about the agent: older, never connected, and nothing when it obeys or is not known', () => {
+    expect(bodySpoolLine(false)).toMatchObject({ tone: 'warning' });
+    expect(bodySpoolLine(false)?.text).toContain('until the agent is upgraded');
+    expect(bodySpoolLine(null)?.text).toContain('has not reported yet');
+    expect(bodySpoolLine(true)).toBeNull();
+    expect(bodySpoolLine(undefined)).toBeNull();
   });
 });

@@ -82,6 +82,13 @@ export function scriptRulesWarning(scriptRules: boolean | null | undefined, scop
     : 'This WAF agent cannot run script rules, so the script rules of the applications it serves do not run on it. Creating or enabling one is refused for an application when every agent that serves it is like this.';
 }
 
+/** Note of the rule editor about "check each value"; null when the agent applies it or no agent is known. */
+export function eachValueSupportNote(support: boolean | null | undefined): { tone: 'warning' | 'info'; text: string } | null {
+  if (support === false) return { tone: 'warning', text: 'The WAF agent of this application is older and ignores "Check each value on its own". Upgrade the agent to use it.' };
+  if (support === null) return { tone: 'info', text: 'The WAF agent of this application has not reported yet whether it can check each value on its own.' };
+  return null;
+}
+
 /** Code of the 400 answer for a script rule on an application whose agent cannot run script rules. */
 export const SCRIPT_RULES_UNSUPPORTED = 'SCRIPT_RULES_UNSUPPORTED';
 

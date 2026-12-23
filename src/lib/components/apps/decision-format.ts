@@ -62,6 +62,8 @@ const COVERAGE_LABELS: Record<string, string> = {
   regex_budget: 'Regex time budget reached',
   script_timeout: 'Script rule did not finish',
   script_error: 'Script rule failed',
+  rule_body_unread: 'Custom rules did not read the whole body',
+  rule_value_limit: 'Custom rules did not test every value',
 };
 
 /** The plain coverage flags that have a label, for the test against the agent source. */
@@ -72,6 +74,13 @@ export const LABELED_COVERAGE_FLAGS: readonly string[] = Object.keys(COVERAGE_LA
  * request was analyzed in full, the script is what did not run to its end.
  */
 export const SCRIPT_COVERAGE_FLAGS: readonly string[] = ['script_timeout', 'script_error'];
+
+/** Coverage flags about what the custom rules saw of the request; they say nothing about the detection engines. */
+export const RULE_COVERAGE_FLAGS: readonly string[] = ['rule_body_unread', 'rule_value_limit'];
+
+export function ruleCoverageNote(): string {
+  return 'Custom rules did not check all of this request.';
+}
 
 export function coverageFlags(coverage: string | null | undefined): string[] {
   return (coverage ?? '')

@@ -383,6 +383,8 @@
     toast.success(modalMode === 'edit' ? `Rule "${body.name}" saved.` : `Rule "${body.name}" created${state}.`);
     const regexNotice = regexNotAppliedMessage(res.data);
     if (regexNotice) toast.warning(regexNotice, `Rule "${body.name}" saved but not applied`);
+    // Stays until dismissed: a condition lost a setting.
+    if (res.data?.each_value_note) toast.warning(res.data.each_value_note, `Check the conditions of "${body.name}"`, 0);
     await loadRules();
     return true;
   }
@@ -772,6 +774,7 @@
   mode={modalMode}
   {canEditScripts}
   scriptRules={appAgent?.script_rules}
+  eachValueSupport={appAgent?.rule_each_value}
   onSave={handleSaveRule}
   onClose={() => {
     modalOpen = false;

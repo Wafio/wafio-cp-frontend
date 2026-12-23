@@ -237,7 +237,7 @@ describe('registry validators mirror the server', () => {
     expect(row.id).toBeTruthy();
     expect(row.negate).toBe(true);
     const [out] = rowsToConditions([row]);
-    expect(out).toEqual({ field: 'header:x-api', operator: 'equals', value: 'k', negate: true, case_sensitive: false, transforms: [] });
+    expect(out).toEqual({ field: 'header:x-api', operator: 'equals', value: 'k', negate: true, case_sensitive: false, transforms: [], each_value: false });
     expect('id' in out).toBe(false);
   });
 });
