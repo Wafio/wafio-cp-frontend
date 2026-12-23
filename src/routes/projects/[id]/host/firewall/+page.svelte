@@ -999,7 +999,8 @@
       else warnings = firewallWarningsOf(res.data);
     }
     saveWarnings = warnings;
-    await loadRules(epoch);
+    // A country list save can turn geo-blocking on: show what the host has now.
+    await Promise.all([loadRules(epoch), request.type === 'geo' ? loadConfig(epoch) : null]);
     if (scope.isStale(epoch)) return null;
     if (error) return error;
     lastAdd = request.type === 'geo' ? null : request;
@@ -1021,7 +1022,7 @@
     if (scope.isStale(epoch)) return null;
     if (res.error) return firewallErrorMessage(res.error);
     saveWarnings = firewallWarningsOf(res.data);
-    await loadRules(epoch);
+    await Promise.all([loadRules(epoch), rule.type === 'geo' ? loadConfig(epoch) : null]);
     toast.success(`${rule.label} removed.`, 'Access rule removed');
     return null;
   }
@@ -1147,6 +1148,7 @@
               portPolicy={serverPortPolicy}
               {portRules}
               geoEnabled={serverConfig?.global.enable_geoblock ?? true}
+              monitorOnly={serverConfig?.global.monitor_only}
               {sshPorts}
               onadd={(type) => openAdd(type)}
               onremove={removeRule}
@@ -1211,7 +1213,7 @@
   open={addOpen}
   initialType={addType}
   initialText={addText}
-  context={{ geoEnabled: serverConfig?.global.enable_geoblock, portPolicy: serverPortPolicy, conntrack: serverConfig?.global.enable_conntrack, allowlist, sshPorts }}
+  context={{ geoEnabled: serverConfig?.global.enable_geoblock, monitorOnly: serverConfig?.global.monitor_only, portPolicy: serverPortPolicy, conntrack: serverConfig?.global.enable_conntrack, allowlist, sshPorts }}
   blockedCountries={geo.filter((entry) => entry.blocked).map((entry) => entry.code)}
   geoMode={geoPolicy.mode}
   allowedCountries={geoPolicy.allowed}

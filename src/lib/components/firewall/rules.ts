@@ -849,9 +849,21 @@ export function describeAdd(request: AccessRuleAdd): string {
   }
 }
 
+export const GEO_MONITOR_ONLY = 'This host is monitor only: their traffic is logged, not dropped.';
+
+/** Saving a blocked country list turns geo filtering on, so every listed country starts to be filtered. */
+export function geoTurnsOnText(codes: readonly string[], monitorOnly = false): string {
+  const text = `Geo-blocking is off now. Saving turns it on for every listed country: ${[...new Set(codes)].map((code) => `${countryName(code)} (${code})`).join(', ')}.`;
+  return monitorOnly ? `${text} ${GEO_MONITOR_ONLY}` : text;
+}
+
 export interface AddContext {
   /** Geo-blocking switch in Settings. */
   geoEnabled?: boolean;
+  /** Countries already in the blocked list. */
+  blockedCountries?: readonly string[];
+  /** Monitor-only switch in Settings. */
+  monitorOnly?: boolean;
   /** Connection tracking switch in Settings. */
   conntrack?: boolean;
   /** Current allowlist, for the wildcard-block guard. */
@@ -886,7 +898,7 @@ export function addWarnings(request: AccessRuleAdd, ctx: AddContext = {}): strin
     if (request.type === 'allow') warnings.push(...allowWarnings(request, ctx));
   }
   if (request.type === 'geo' && !request.allow && ctx.geoEnabled === false) {
-    warnings.push('Geo-blocking is turned off in Settings; these countries are stored but not blocked until you turn it on.');
+    warnings.push(geoTurnsOnText([...(ctx.blockedCountries ?? []), ...request.codes], ctx.monitorOnly));
   }
   if (request.type === 'port') {
     if (ctx.portPolicy && !ctx.portPolicy.enabled) warnings.push('Port rules are turned off in Settings; this rule is stored but not applied until you turn them on.');

@@ -22,6 +22,7 @@
     ACCESS_RULE_TYPES,
     accessRuleType,
     addWarnings,
+    countryName,
     allowAddProblem,
     allowPortsLabel,
     parsePortScopes,
@@ -175,11 +176,11 @@
     return { request: { type: 'port', ports: parsed.ports, proto, direction, action, ttlMs: expiry.ms }, problem: null };
   });
 
-  const warnings = $derived(built.request ? addWarnings(built.request, context) : []);
+  const warnings = $derived(built.request ? addWarnings(built.request, { ...context, blockedCountries }) : []);
   const reviewItems = $derived.by(() => {
     const request = built.request;
     if (!request) return [];
-    if (request.type === 'geo') return request.codes;
+    if (request.type === 'geo') return request.codes.map((code) => `${countryName(code)} (${code})`);
     if (request.type === 'port') return request.ports.map((port) => portRuleLabel({ port, proto: request.proto }));
     return request.addresses;
   });
@@ -231,7 +232,7 @@
           <AllowPortsField bind:mode={allowScope} bind:text={allowPortsText} {sshPorts} supported={portsSupported} {disabled} />
         {/if}
       {:else if type === 'geo'}
-        <GeoBlockManager bind:text={geoText} mode={geoMode} blocked={geoMode === 'allow' ? allowedCountries : blockedCountries} geoEnabled={geoMode === 'allow' || (context.geoEnabled ?? true)} {disabled} />
+        <GeoBlockManager bind:text={geoText} mode={geoMode} blocked={geoMode === 'allow' ? allowedCountries : blockedCountries} geoEnabled={geoMode === 'allow' || (context.geoEnabled ?? true)} monitorOnly={context.monitorOnly} {disabled} />
       {:else}
         <PortRuleForm bind:ports bind:proto bind:protoNumber bind:direction bind:action bind:ttl bind:ttlAmount bind:ttlUnit portless={protocolRules} {disabled} />
       {/if}
