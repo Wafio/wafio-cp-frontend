@@ -7,6 +7,10 @@ export interface AppWAFAssignment {
   mode: 'block' | 'monitor';
   /** The serving agent can run script rules: false = it cannot, null or absent = unknown. */
   script_rules?: boolean | null;
+  /** The serving agent applies `each_value` of a rule condition: false = it is older, null or absent = unknown. */
+  rule_each_value?: boolean | null;
+  /** The serving agent writes long uploads to files and obeys `proxy_config.body_spool`: false = it is older, null or absent = unknown. */
+  body_spool?: boolean | null;
 }
 
 /** App summary: the shared KPI block. */

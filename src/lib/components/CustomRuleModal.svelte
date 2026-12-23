@@ -16,7 +16,8 @@
   return ALLOW, tuning that turns inspection off or applies everywhere) asks
   first, with the tier from rule-risk.ts. A copy starts disabled, so
   cloning itself never asks. `scriptRules` false (the agent cannot run script
-  rules) shows a warning on the Script tab.
+  rules) shows a warning on the Script tab; `eachValueSupport` false or null
+  says above the conditions that "check each value" may be ignored.
 
   `onSave(body)` persists the rule. Returning false keeps the dialog open;
   throwing shows the message here.
@@ -56,12 +57,13 @@
   import { RuleSaveError, SCRIPT_OWNER_MESSAGE, scriptSizeError, touchesScriptRule } from './rules/script-access';
   import { RULE_STAGES } from './rules/rule-stages';
   import { saveRisk, type RuleRisk } from './rules/rule-risk';
-  import { scriptRulesWarning } from '#lib/inspection.js';
+  import { eachValueSupportNote, scriptRulesWarning } from '#lib/inspection.js';
   import {
     buildTuningPayload,
     buildTuningRuleBody,
     conditionFieldError,
     conditionToRow,
+    eachValueApplies,
     emptyConditionRow,
     emptyTuningState,
     rowToCondition,
@@ -85,6 +87,8 @@
     canEditScripts?: boolean;
     /** The application's WAF agent can run script rules: false = it cannot, null or absent = unknown. */
     scriptRules?: boolean | null;
+    /** The application's WAF agent applies each_value: false = it is older, null = never connected, absent = unknown. */
+    eachValueSupport?: boolean | null;
     onSave?: (rule: CreateCustomRuleBody) => Promise<boolean | void>;
     onClose?: () => void;
   }
@@ -97,6 +101,7 @@
     mode = undefined,
     canEditScripts = true,
     scriptRules = null,
+    eachValueSupport = undefined,
     onSave = async () => {},
     onClose = () => {},
   }: Props = $props();
@@ -190,6 +195,10 @@ end
   );
   const saveLabel = $derived(effectiveMode === 'edit' ? 'Save changes' : effectiveMode === 'clone' ? 'Create copy' : 'Create rule');
 
+  const eachValueNote = $derived(
+    formConditions.some((c) => eachValueApplies(c, formAction)) ? eachValueSupportNote(eachValueSupport) : null
+  );
+
   // Dry-run keys: a stale test result is cleared when the rule changes.
   const guiResetKey = $derived(`${formConditionLogic}|${formAction}|${JSON.stringify(formConditions)}`);
   const tuningResetKey = $derived(JSON.stringify(tuningState));
@@ -262,7 +271,8 @@ end
       if (res.error || !res.data) return { error: res.error?.error || 'Test request failed.' };
       return res.data;
     }
-    const res = await validateCustomGUIRule(projectId, appId, rowsToConditions(formConditions), formConditionLogic, formAction, sampleRequest);
+    const ruleId = effectiveMode === 'edit' ? editingRule?.id : undefined;
+    const res = await validateCustomGUIRule(projectId, appId, rowsToConditions(formConditions), formConditionLogic, formAction, sampleRequest, ruleId);
     if (res.error || !res.data) return { error: res.error?.error || 'Test request failed.' };
     return res.data;
   }
@@ -438,6 +448,10 @@ end
           </Button>
         </header>
 
+        {#if eachValueNote}
+          <Alert tone={eachValueNote.tone} compact message={eachValueNote.text} />
+        {/if}
+
         {#if formConditions.length === 0}
           <p class="cr-empty">No conditions yet. Match on URLs, methods, headers, cookies, JSON or form fields, or client IPs.</p>
         {:else}
@@ -449,7 +463,7 @@ end
           </div>
           <div class="cr-conditions">
             {#each formConditions as cond, i (cond.id)}
-              <ConditionRow bind:cond={formConditions[i]} rowId={`${i + 1}`} onremove={() => removeCondition(cond.id)} />
+              <ConditionRow bind:cond={formConditions[i]} rowId={`${i + 1}`} action={formAction} onremove={() => removeCondition(cond.id)} />
             {/each}
           </div>
         {/if}
