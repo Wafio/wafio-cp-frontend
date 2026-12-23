@@ -4,13 +4,13 @@ import './support/runes';
 import './support/ssr';
 import { describe, expect, test } from 'bun:test';
 import { renderComponent } from './support/ssr';
-import { countChanges, normalizePortPolicy, otherProtocolsAfterDefault } from '../src/lib/components/firewall/settings';
-import { firewallState, otherProtocolChanges } from '../src/lib/components/firewall/lockout';
+import { applyDefaultPick, countChanges, normalizePortPolicy, otherProtocolsAfterDefault, portPolicyBody, settingsReview, shownProtocolSupport, type SettingsDraft } from '../src/lib/components/firewall/settings';
+import { controlPlaneChanges, firewallState, otherProtocolChanges } from '../src/lib/components/firewall/lockout';
 import { buildAccessRules, describeAdd, icmpTypeText, portRuleLabel, protocolOptions, resolveProtocol } from '../src/lib/components/firewall/rules';
 import { accessRuleToApply, describeRemove, removeRuleToApply } from '../src/lib/host-fleet';
 import { defaultPolicyDraft, draftFromPolicy, expectsNormalWorkAlerts, policySaveBody, policyToggleBody, showsCoverage } from '../src/lib/components/runtime/policy';
 import { POLICY_TEMPLATES, templateToPolicyBody } from '../src/lib/policyTemplates';
-import type { EnforcementPolicy } from '../src/lib/api';
+import type { EBPFPortPolicyConfig, EnforcementPolicy } from '../src/lib/api';
 
 Bun.plugin({
   name: 'app-environment-stub',
@@ -65,6 +65,84 @@ describe('protocols other than TCP and UDP', () => {
     expect(unsupported.match(/<input[^>]*value="essential"[^>]*>/)?.[0]).toContain('disabled');
     expect(unsupported.match(/<input[^>]*value="allow"[^>]*name="[^"]*other[^>]*>/)?.[0] ?? '').not.toContain('disabled');
     expect(await manager({ otherSupported: undefined })).not.toContain('protocols other than TCP and UDP');
+  });
+});
+
+describe('who may reach the control plane', () => {
+  const allowEgress: EBPFPortPolicyConfig = { enabled: true, default_ingress: 'allow', default_egress: 'allow' };
+  const denyEgress: EBPFPortPolicyConfig = { ...allowEgress, default_egress: 'deny' };
+  const picked = (saved: EBPFPortPolicyConfig, pick: 'allow' | 'deny', supported: boolean | undefined, direction: 'ingress' | 'egress' = 'egress') => {
+    const value: EBPFPortPolicyConfig = { ...saved, [`default_${direction}`]: pick };
+    applyDefaultPick(value, saved, direction, pick, undefined, supported);
+    return value.control_plane_egress;
+  };
+
+  test('agents only is preselected when a saved allow turns into deny and nobody has chosen', () => {
+    expect(picked(allowEgress, 'deny', true)).toBe('agents_only');
+    expect(picked(allowEgress, 'allow', true)).toBeUndefined();
+    expect(picked(denyEgress, 'deny', true)).toBeUndefined();
+    expect(picked({ ...allowEgress, control_plane_egress: 'any_process' }, 'deny', true)).toBe('any_process');
+    expect(picked(allowEgress, 'deny', false)).toBeUndefined();
+    expect(picked(allowEgress, 'deny', undefined)).toBeUndefined();
+    expect(picked(allowEgress, 'deny', true, 'ingress')).toBeUndefined();
+    const value: EBPFPortPolicyConfig = { ...allowEgress, default_egress: 'deny' };
+    applyDefaultPick(value, allowEgress, 'egress', 'deny', undefined, true);
+    applyDefaultPick(value, allowEgress, 'egress', 'allow', undefined, true);
+    expect(JSON.stringify({ ...value, default_egress: 'allow' })).toBe(JSON.stringify(allowEgress));
+  });
+
+  test('a policy stored without the field is shown and saved without it', () => {
+    const stored = normalizePortPolicy(denyEgress);
+    expect(JSON.stringify(stored)).toBe(JSON.stringify(denyEgress));
+    expect(JSON.stringify(portPolicyBody(stored, { ...stored }))).toBe(JSON.stringify(denyEgress));
+  });
+
+  test('a save carries a changed choice only', () => {
+    const chosen = normalizePortPolicy({ ...denyEgress, control_plane_egress: 'agents_only' });
+    expect(chosen.control_plane_egress).toBe('agents_only');
+    expect('control_plane_egress' in portPolicyBody(chosen, { ...chosen })).toBe(false);
+    expect(portPolicyBody(chosen, { ...chosen, control_plane_egress: 'any_process' }).control_plane_egress).toBe('any_process');
+  });
+
+  test('the confirmation names the change in both directions', () => {
+    const draft = (portPolicy: EBPFPortPolicyConfig, monitor = false): SettingsDraft =>
+      ({ config: { global: { enabled: true, monitor_only: monitor, enable_conntrack: true }, rate: {}, anomaly: {}, port_scan: {} } as never, portPolicy });
+    const agents: EBPFPortPolicyConfig = { ...denyEgress, control_plane_egress: 'agents_only' };
+    const tighten = settingsReview(draft(denyEgress), draft(agents), {});
+    expect(tighten.changes).toEqual(['Control plane: any process -> WAFio agents only']);
+    expect(tighten.tier).toBe('simple');
+    const loosen = settingsReview(draft(agents), draft({ ...denyEgress, control_plane_egress: 'any_process' }), {});
+    expect(loosen.changes).toEqual(['Control plane: WAFio agents only -> any process']);
+    expect(loosen.tier).toBe('simple');
+    expect(settingsReview(draft(denyEgress), draft({ ...denyEgress, control_plane_egress: 'any_process' }), {}).changes).toEqual([]);
+    const watching = firewallState(draft(agents, true).config.global, agents);
+    expect(controlPlaneChanges(watching, { ...watching, monitor_only: false })).toEqual(['Control plane: any process -> WAFio agents only']);
+  });
+
+  const manager = (value: EBPFPortPolicyConfig, controlPlaneSupported: boolean | undefined) =>
+    renderComponent(PortPolicyManager, { value, conntrack: true, controlPlaneSupported, onaddrule: () => {} } as never);
+  const radio = (html: string, value: string) => html.match(new RegExp(`<input[^>]*value="${value}"[^>]*>`))?.[0] ?? '';
+
+  test('the choice shows under egress deny all, any process when nobody has chosen', async () => {
+    const html = await manager(denyEgress, true);
+    expect(html).toContain('Who may reach the control plane');
+    expect(radio(html, 'any_process')).toContain('checked');
+    expect(radio(html, 'agents_only')).not.toContain('disabled');
+    expect(html).not.toContain('Containers with a network of their own');
+    expect(await manager({ ...denyEgress, control_plane_egress: 'agents_only' }, true)).toContain('Containers with a network of their own are not checked.');
+    expect(await manager(allowEgress, true)).not.toContain('Who may reach the control plane');
+    expect(await manager(denyEgress, undefined)).not.toContain('Who may reach the control plane');
+  });
+
+  test('an older agent gets a reason and cannot be set to agents only', async () => {
+    const html = await manager(denyEgress, false);
+    expect(html).toContain('every program can reach the control plane. Update the host agent.');
+    expect(radio(html, 'agents_only')).toContain('disabled');
+    expect(radio(html, 'any_process')).not.toContain('disabled');
+    const answer = { hostId: 'a', supported: true, controlPlane: false };
+    expect(shownProtocolSupport(answer, 'a', false, 'controlPlane')).toBe(false);
+    expect(shownProtocolSupport(answer, 'a', true, 'controlPlane')).toBe(true);
+    expect(shownProtocolSupport(answer, 'b', false, 'controlPlane')).toBeUndefined();
   });
 });
 

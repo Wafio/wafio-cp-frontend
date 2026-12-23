@@ -7,7 +7,7 @@
  * (shared/hostpolicy/firewall_validation.go) so errors show next to the field
  * instead of as a toast after the request.
  */
-import type { EBPFFullConfig, EBPFPortPolicyConfig, OtherProtocols } from '#lib/api.js';
+import type { ControlPlaneEgress, EBPFFullConfig, EBPFPortPolicyConfig, OtherProtocols } from '#lib/api.js';
 import { changeLines, firewallChangeTier, firewallState, lockoutChecks, type FirewallState, type LockoutContext } from './lockout';
 
 export interface SettingsDraft {
@@ -41,6 +41,11 @@ export const OTHER_PROTOCOLS: ReadonlyArray<{ value: OtherProtocols; label: stri
   { value: 'deny', label: 'Deny', description: 'Only what the network connection itself needs passes; ping and tunnels stop unless a rule allows them.' },
 ];
 
+export const CONTROL_PLANE_EGRESS: ReadonlyArray<{ value: ControlPlaneEgress; label: string; description: string }> = [
+  { value: 'any_process', label: 'Any process', description: "Every program on this server can open connections to the control plane's address and port, even when no outbound rule allows them." },
+  { value: 'agents_only', label: 'WAFio agents only', description: 'Only the WAFio agents and programs run by root can. Every other program needs an outbound ALLOW rule, as for any other address.' },
+];
+
 function otherProtocols(value: unknown): OtherProtocols {
   return value === 'essential' || value === 'deny' ? value : 'allow';
 }
@@ -57,6 +62,7 @@ export function normalizePortPolicy(value: Partial<EBPFPortPolicyConfig> | null 
     config.other_protocols_ingress = otherProtocols(value?.other_protocols_ingress);
     config.other_protocols_egress = otherProtocols(value?.other_protocols_egress);
   }
+  if (value?.control_plane_egress) config.control_plane_egress = value.control_plane_egress;
   return config;
 }
 
@@ -106,11 +112,11 @@ export function rebaseDraft<T>(base: unknown, draft: T, fresh: T): T {
 
 /**
  * The port-policy save. The control plane needs `enabled` and both defaults every time, and keeps an
- * other-protocols choice that is left out, so only a changed one is sent.
+ * other-protocols or control-plane choice that is left out, so only a changed one is sent.
  */
 export function portPolicyBody(baseline: EBPFPortPolicyConfig, draft: EBPFPortPolicyConfig): EBPFPortPolicyConfig {
   const body = { ...draft };
-  for (const key of ['other_protocols_ingress', 'other_protocols_egress'] as const) {
+  for (const key of ['other_protocols_ingress', 'other_protocols_egress', 'control_plane_egress'] as const) {
     if (body[key] === baseline[key]) delete body[key];
   }
   return body;
@@ -141,6 +147,8 @@ export async function writeAfterRead(read: () => Promise<boolean>, lines: () => 
 export interface ProtocolAnswer {
   hostId: string;
   supported: boolean | undefined;
+  /** `control_plane_egress_supported` of the same answer. */
+  controlPlane?: boolean;
 }
 
 /** An older control plane does not always say never_reported; its host record then has no info. */
@@ -152,13 +160,19 @@ export function neverReported(status: { never_reported?: boolean; running?: bool
  * What the choices show. An answer read for another host says nothing. The server also answers
  * "not supported" for a host that never reported, of which nothing is known yet.
  */
-export function shownProtocolSupport(answer: ProtocolAnswer | null, hostId: string, unreported: boolean): boolean | undefined {
+export function shownProtocolSupport(answer: ProtocolAnswer | null, hostId: string, unreported: boolean, key: 'supported' | 'controlPlane' = 'supported'): boolean | undefined {
   if (answer?.hostId !== hostId) return undefined;
-  return answer.supported === false && unreported ? true : answer.supported;
+  const supported = answer[key];
+  return supported === false && unreported ? true : supported;
 }
 
-/** Sets the other-protocols choice of the direction whose default the operator just picked. */
-export function applyDefaultPick(value: EBPFPortPolicyConfig, saved: EBPFPortPolicyConfig | null, direction: 'ingress' | 'egress', picked: 'allow' | 'deny', supported: boolean | undefined): void {
+/** Sets the choices that follow the default the operator just picked in one direction. */
+export function applyDefaultPick(value: EBPFPortPolicyConfig, saved: EBPFPortPolicyConfig | null, direction: 'ingress' | 'egress', picked: 'allow' | 'deny', supported: boolean | undefined, controlPlaneSupported?: boolean): void {
+  if (direction === 'egress' && controlPlaneSupported !== undefined) {
+    // Preselected where essential is, and only while nobody has chosen.
+    const preselect = controlPlaneSupported && picked === 'deny' && (saved?.default_egress ?? 'allow') === 'allow' && !saved?.control_plane_egress;
+    value.control_plane_egress = preselect ? 'agents_only' : saved?.control_plane_egress;
+  }
   if (supported === undefined) return;
   value[`other_protocols_${direction}`] = otherProtocolsAfterDefault(
     picked,

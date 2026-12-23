@@ -172,9 +172,10 @@
   let configError = $state<string | null>(null);
   let portPolicyError = $state<string | null>(null);
   let serverPortPolicy = $state<EBPFPortPolicyConfig | null>(null);
-  /** `other_protocols_supported` of the port-policy answer; undefined on older control planes. */
+  /** The support flags of the port-policy answer; undefined on older control planes. */
   let protocolAnswer = $state<ProtocolAnswer | null>(null);
   const protocolSupport = $derived(shownProtocolSupport(protocolAnswer, hostId, neverReported(status, host)));
+  const controlPlaneSupport = $derived(shownProtocolSupport(protocolAnswer, hostId, neverReported(status, host), 'controlPlane'));
   let portRules = $state<EBPFPortPolicy[]>([]);
   let blocklist = $state<EBPFIPListEntry[]>([]);
   let allowlist = $state<EBPFAllowlistEntry[]>([]);
@@ -408,7 +409,7 @@
     }
     portPolicyError = null;
     portRules = res.data?.policies ?? [];
-    protocolAnswer = { hostId: hid, supported: res.data?.other_protocols_supported };
+    protocolAnswer = { hostId: hid, supported: res.data?.other_protocols_supported, controlPlane: res.data?.control_plane_egress_supported };
     const next = normalizePortPolicy(res.data?.config, protocolAnswer.supported);
     const changed = !serverPortPolicy || countChanges(serverPortPolicy, next) > 0;
     serverPortPolicy = next;
@@ -476,7 +477,7 @@
     if (portRes.data) {
       portPolicyError = null;
       portRules = portRes.data.policies ?? [];
-      protocolAnswer = { hostId: hid, supported: portRes.data.other_protocols_supported };
+      protocolAnswer = { hostId: hid, supported: portRes.data.other_protocols_supported, controlPlane: portRes.data.control_plane_egress_supported };
       const next = normalizePortPolicy(portRes.data.config, protocolAnswer.supported);
       const changed = !serverPortPolicy || countChanges(serverPortPolicy, next) > 0;
       serverPortPolicy = next;
@@ -1186,6 +1187,7 @@
               {sshPorts}
               savedPortPolicy={serverPortPolicy}
               otherProtocolsSupported={protocolSupport}
+              controlPlaneSupported={controlPlaneSupport}
               onsave={requestSave}
               ondiscard={discardSettings}
               onaddrule={() => openAdd('port')}

@@ -50,6 +50,8 @@ export interface FirewallState {
   /** Absent = allow; acts only with that direction's Deny all. */
   other_protocols_ingress?: string;
   other_protocols_egress?: string;
+  /** Absent = any_process. Acts whenever the firewall is on. */
+  control_plane_egress?: string;
 }
 
 const DIRECTIONS = ['ingress', 'egress'] as const;
@@ -129,6 +131,15 @@ export function otherProtocolChanges(previous: FirewallState, next: FirewallStat
   });
 }
 
+const agentsOnly = (state: FirewallState) => state.control_plane_egress === 'agents_only';
+
+/** Confirmation line for who may reach the control plane: a changed choice, or one that starts to drop. */
+export function controlPlaneChanges(previous: FirewallState, next: FirewallState): string[] {
+  const starts = agentsOnly(next) && !enforcing(previous) && enforcing(next);
+  if (!starts && agentsOnly(previous) === agentsOnly(next)) return [];
+  return [agentsOnly(next) ? 'Control plane: any process -> WAFio agents only' : 'Control plane: WAFio agents only -> any process'];
+}
+
 /** What changes between two states, in a stable order. */
 export function firewallChanges(previous: FirewallState, next: FirewallState): FirewallChangeKind[] {
   const changes: FirewallChangeKind[] = [];
@@ -168,7 +179,7 @@ export function describeChange(kind: FirewallChangeKind): string {
 
 /** The lines of the confirmation dialog; `others` counts changed settings outside these switches. */
 export function changeLines(previous: FirewallState, next: FirewallState, others = 0): string[] {
-  const lines = [...firewallChanges(previous, next).map(describeChange), ...otherProtocolChanges(previous, next)];
+  const lines = [...firewallChanges(previous, next).map(describeChange), ...otherProtocolChanges(previous, next), ...controlPlaneChanges(previous, next)];
   if (others > 0) lines.push(`${others} other ${others === 1 ? 'setting' : 'settings'} (limits, logging, detection)`);
   return lines;
 }
@@ -195,6 +206,8 @@ export function firewallChangeTier(previous: FirewallState, next: FirewallState)
   if (stricterOthers(previous, next).length) tiers.push(tierFor('deny-all'));
   // A looser choice is confirmed too: it may replace one that someone else has just stored.
   if (DIRECTIONS.some((direction) => (previous[`other_protocols_${direction}`] ?? 'allow') !== (next[`other_protocols_${direction}`] ?? 'allow'))) tiers.push(tierFor('lower-protection'));
+  // Confirmed both ways, as for the other protocols.
+  if (agentsOnly(previous) !== agentsOnly(next)) tiers.push(tierFor('lower-protection'));
   return strictestTier(...tiers);
 }
 
@@ -429,7 +442,7 @@ export function hasBlockingFailure(checks: readonly LockoutCheck[]): boolean {
 /** Firewall state from a config/port-policy pair (either may be missing). */
 export function firewallState(
   global: { enabled?: boolean; monitor_only?: boolean; enable_conntrack?: boolean } | null | undefined,
-  portPolicy: { enabled?: boolean; default_ingress?: string; default_egress?: string; other_protocols_ingress?: string; other_protocols_egress?: string } | null | undefined,
+  portPolicy: { enabled?: boolean; default_ingress?: string; default_egress?: string; other_protocols_ingress?: string; other_protocols_egress?: string; control_plane_egress?: string } | null | undefined,
 ): FirewallState {
   return {
     enabled: global?.enabled ?? false,
@@ -440,5 +453,6 @@ export function firewallState(
     default_egress: portPolicy?.default_egress ?? 'allow',
     other_protocols_ingress: portPolicy?.other_protocols_ingress,
     other_protocols_egress: portPolicy?.other_protocols_egress,
+    control_plane_egress: portPolicy?.control_plane_egress,
   };
 }
