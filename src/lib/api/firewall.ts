@@ -64,6 +64,10 @@ export interface EBPFStatus {
   geo_degraded_state?: string;
   geo_degraded_message?: string;
   running: boolean;
+  /** Why the firewall, or a part of it, is not in place; absent on older agents. */
+  down_reason?: string;
+  /** When the agent tries again (RFC 3339); absent when unknown. */
+  next_retry_at?: string;
   interface?: string;
   interface_idx?: number;
   xdp_attached: boolean;

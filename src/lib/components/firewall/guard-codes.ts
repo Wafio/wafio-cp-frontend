@@ -4,6 +4,7 @@
  * bundle_status states ("refused", saved policy, DNS relaxed).
  */
 import type { ApiError } from '#lib/api.js';
+import { formatRelative } from '#lib/format.js';
 
 /** `warnings[]` item of an accepted firewall save. */
 export interface FirewallWarning {
@@ -115,4 +116,17 @@ export function bundleStateNotes(entry: HostBundleStatusEntry | null | undefined
     });
   }
   return notes;
+}
+
+/** "Next try in 4 min." for a firewall that is down; '' when the agent gave no time. */
+export function nextTryText(at: string | undefined, now: number = Date.now()): string {
+  const when = formatRelative(at, now, { fallback: '' });
+  if (!when) return '';
+  return when.startsWith('in ') ? `Next try ${when}.` : 'Next try is due now.';
+}
+
+/** The coverage notes, without the one the status banner says itself: why a stopped firewall is down. */
+export function coverageNotes(status: { running: boolean; down_reason?: string; coverage_warnings?: string[] }): string[] {
+  const notes = status.coverage_warnings ?? [];
+  return !status.running && status.down_reason ? notes.filter((note) => !note.startsWith('kernel firewall is not running: ')) : notes;
 }
