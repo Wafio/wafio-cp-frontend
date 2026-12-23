@@ -4,31 +4,31 @@ exports[`lockout checks every change in every context 1`] = `
 {
   "agent offline": {
     "changes": 3856,
-    "sha256": "aa655321d17aec1fd64fec8c729e804e9f0370c4379d916e03df1b174f35d5f5",
+    "sha256": "d057e887404b7aa08e35da717c74da698aed4c732afcf2cd812dbcbbd76b483f",
   },
   "agent online, nothing configured": {
     "changes": 3856,
-    "sha256": "4c08b749ca6c3e5a996b8dc15555660dd93cec0e692710a10566d64a34d118c2",
+    "sha256": "7ab70cc9666cee715289babc56597fe7936390e4b061048330ddfc95b16e79f2",
   },
   "empty": {
     "changes": 3430,
-    "sha256": "a91163d2ad35ba90cb4152f1cc491a4f2c0c28ab644822a15763a986453ec7f5",
+    "sha256": "23522f4de08c3ae3b83a425f602f541d6fb9d7d034e034f2b8fe3ccecf5bc799",
   },
   "ssh and control plane open": {
     "changes": 3856,
-    "sha256": "58867cbb6938b0d1c51e33e64468099f53a05a3fde3bee4ae9085d19ef42ef7f",
+    "sha256": "8f80cf81064564c37b773f47527ad2a0a21b10f627a53e6bdcb33ef27832e787",
   },
   "ssh on another port, expiring rules": {
     "changes": 3430,
-    "sha256": "3a690b51c4cbb77d1f72cff465477c7dce4bcf3e425e2c65e8713edfffa969d5",
+    "sha256": "cfeeb4526034654cf4299dac0f17480348b19bd76700513f07cd312cd441daf3",
   },
   "wildcard blocklist with a v4 escape only": {
     "changes": 3646,
-    "sha256": "e237e7d889271730d8f0b36d350fcb6534dfb047514ea1dc51d800ef7fe8384d",
+    "sha256": "fa55cd3036ef09f8b8b5451c244e67bb39dcd1f67cb75565f70e8406fbe1ef52",
   },
   "wildcard blocklists": {
     "changes": 3646,
-    "sha256": "8fd659526070100f2eca7e9222a4853bea4fde5037f7dc151a7b116c2dbbfd91",
+    "sha256": "b6297795c8e4f406fcfd43ddc7f89d42f5f7f7fc924aa6452228381d808925f0",
   },
 }
 `;
@@ -61,7 +61,7 @@ exports[`lockout checks a spread of changes keeps its text 1`] = `
       "title": "2 permanent allowlist entries keep management access",
     },
     {
-      "detail": "Replies to inbound connections (your SSH session included), the agent's own control-plane connection, DHCP client requests and IPv6 neighbour discovery always pass. Everything else outbound needs an egress ALLOW rule.",
+      "detail": "Replies to inbound connections (your SSH session included), the agent's own control-plane connection, DHCP client requests and IPv6 neighbour discovery always pass. Other outbound TCP and UDP traffic needs an egress ALLOW rule.",
       "id": "egress-exempt",
       "status": "info",
       "title": "Replies and the control plane stay open",
@@ -82,7 +82,7 @@ exports[`lockout checks a spread of changes keeps its text 1`] = `
       "detail": "9090/tcp, 53/udp, 443/tcp.",
       "id": "egress-allow",
       "status": "info",
-      "title": "Outbound ports that stay open",
+      "title": "Open outbound by rule",
     },
     {
       "detail": "Counted in monitor-only mode since the agent started. Review Top sources of dropped traffic and Live packet events to confirm none of it is your own traffic.",

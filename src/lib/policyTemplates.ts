@@ -935,6 +935,8 @@ export function templateToPolicyBody(t: PolicyTemplate) {
     match_dest_port: t.policy.match_dest_port ?? '',
     action: broadKill ? 'alert' : t.policy.action,
     kernel_enforce: t.policy.kernel_enforce ?? false,
+    // A new policy: full coverage, as in the editor. Older control planes ignore the field.
+    enforcement_coverage: 'full' as const,
     mitre_technique_id: t.mitre_technique_id,
     mitre_technique_name: t.mitre_technique_name,
     mitre_tactic: t.mitre_tactic,

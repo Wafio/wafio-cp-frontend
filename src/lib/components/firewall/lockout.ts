@@ -34,6 +34,7 @@ import {
   isExpired,
   portAlwaysAllowed,
   portRuleLabel,
+  protocolAllowed,
   sshAllowed,
   wildcardFamilies,
 } from './rules';
@@ -46,7 +47,15 @@ export interface FirewallState {
   port_policy_enabled: boolean;
   default_ingress: string;
   default_egress: string;
+  /** Absent = allow; acts only with that direction's Deny all. */
+  other_protocols_ingress?: string;
+  other_protocols_egress?: string;
 }
+
+const DIRECTIONS = ['ingress', 'egress'] as const;
+type Direction = (typeof DIRECTIONS)[number];
+type OtherMode = 'allow' | 'essential' | 'deny';
+const STRICTNESS: Record<OtherMode, number> = { allow: 0, essential: 1, deny: 2 };
 
 export type CheckStatus = 'pass' | 'fail' | 'warn' | 'info';
 
@@ -98,6 +107,28 @@ const enforcing = (state: FirewallState) => state.enabled && !state.monitor_only
 const ingressDeny = (state: FirewallState) => state.port_policy_enabled && state.default_ingress === 'deny';
 const egressDeny = (state: FirewallState) => state.port_policy_enabled && state.default_egress === 'deny';
 
+/** What a state does with protocols other than TCP and UDP in one direction. */
+function otherInForce(state: FirewallState, direction: Direction): OtherMode {
+  const value = state[`other_protocols_${direction}`];
+  return state.port_policy_enabled && state[`default_${direction}`] === 'deny' && (value === 'essential' || value === 'deny') ? value : 'allow';
+}
+
+const stricterOthers = (previous: FirewallState, next: FirewallState) =>
+  DIRECTIONS.filter((direction) => STRICTNESS[otherInForce(next, direction)] > STRICTNESS[otherInForce(previous, direction)]);
+
+/** Confirmation lines for the other-protocols choices: a changed value, or one that starts to act. */
+export function otherProtocolChanges(previous: FirewallState, next: FirewallState): string[] {
+  const starts = !enforcing(previous) && enforcing(next);
+  return DIRECTIONS.flatMap((direction) => {
+    const acting = otherInForce(next, direction);
+    const stored = next[`other_protocols_${direction}`];
+    const becomes = acting !== 'allow' && (starts || acting !== otherInForce(previous, direction));
+    if (!becomes && stored === previous[`other_protocols_${direction}`]) return [];
+    const value = becomes ? acting : (stored ?? 'allow');
+    return [`${direction === 'ingress' ? 'Ingress' : 'Egress'}, protocols other than TCP and UDP: ${value[0].toUpperCase()}${value.slice(1)}`];
+  });
+}
+
 /** What changes between two states, in a stable order. */
 export function firewallChanges(previous: FirewallState, next: FirewallState): FirewallChangeKind[] {
   const changes: FirewallChangeKind[] = [];
@@ -135,6 +166,13 @@ export function describeChange(kind: FirewallChangeKind): string {
   return CHANGE_TEXT[kind];
 }
 
+/** The lines of the confirmation dialog; `others` counts changed settings outside these switches. */
+export function changeLines(previous: FirewallState, next: FirewallState, others = 0): string[] {
+  const lines = [...firewallChanges(previous, next).map(describeChange), ...otherProtocolChanges(previous, next)];
+  if (others > 0) lines.push(`${others} other ${others === 1 ? 'setting' : 'settings'} (limits, logging, detection)`);
+  return lines;
+}
+
 /**
  * Confirmation tier of a change: disabling, leaving enforce and
  * Deny all are typed; entering enforce while a Deny all default is configured
@@ -153,6 +191,10 @@ export function firewallChangeTier(previous: FirewallState, next: FirewallState)
     tiers.push(tierFor('deny-all'));
   }
   if (changes.includes('conntrack-off')) tiers.push(tierFor('lower-protection'));
+  // Stricter for other protocols can cut the tunnel the operator manages the host through.
+  if (stricterOthers(previous, next).length) tiers.push(tierFor('deny-all'));
+  // A looser choice is confirmed too: it may replace one that someone else has just stored.
+  if (DIRECTIONS.some((direction) => (previous[`other_protocols_${direction}`] ?? 'allow') !== (next[`other_protocols_${direction}`] ?? 'allow'))) tiers.push(tierFor('lower-protection'));
   return strictestTier(...tiers);
 }
 
@@ -236,7 +278,7 @@ function egressDenyChecks(ctx: LockoutContext, now: number): LockoutCheck[] {
     id: 'egress-exempt',
     status: 'info',
     title: 'Replies and the control plane stay open',
-    detail: 'Replies to inbound connections (your SSH session included), the agent\'s own control-plane connection, DHCP client requests and IPv6 neighbour discovery always pass. Everything else outbound needs an egress ALLOW rule.',
+    detail: 'Replies to inbound connections (your SSH session included), the agent\'s own control-plane connection, DHCP client requests and IPv6 neighbour discovery always pass. Other outbound TCP and UDP traffic needs an egress ALLOW rule.',
   }];
   const cpPort = ctx.controlPlanePort ?? DEFAULT_CONTROL_PLANE_PORT;
   checks.push(
@@ -252,10 +294,44 @@ function egressDenyChecks(ctx: LockoutContext, now: number): LockoutCheck[] {
   const allows = egressAllows(ctx.portRules, now);
   checks.push(
     allows.length
-      ? { id: 'egress-allow', status: 'info', title: 'Outbound ports that stay open', detail: listLabels(allows) + '.' }
-      : { id: 'egress-allow', status: 'warn', title: 'No egress ALLOW rule', detail: 'All other outbound traffic from this host would be dropped.', fix: 'rules' },
+      ? { id: 'egress-allow', status: 'info', title: 'Open outbound by rule', detail: listLabels(allows) + '.' }
+      : { id: 'egress-allow', status: 'warn', title: 'No egress ALLOW rule', detail: 'All other outbound TCP and UDP traffic from this host would be dropped.', fix: 'rules' },
   );
   return checks;
+}
+
+const TUNNELS = [['esp', 'IPsec (ESP)'], ['gre', 'GRE'], ['ipip', 'IPIP']] as const;
+const PING = [['icmp', 'ICMP', 'IPv4'], ['icmpv6', 'ICMPv6', 'IPv6']] as const;
+
+function tunnelCheck(direction: Direction, ctx: LockoutContext): LockoutCheck[] {
+  const missing = TUNNELS.filter(([proto]) => !protocolAllowed(ctx.portRules, proto, direction)).map(([, label]) => label);
+  if (!missing.length) return [];
+  return [{ id: `tunnels-${direction}`, status: 'warn', title: `No ${direction} ALLOW rule for ${missing.join(', ')}`, detail: 'A tunnel of this kind that ends on this host can stop. If you use one, add a permanent ALLOW rule for its protocol first.', fix: 'rules' }];
+}
+
+/**
+ * Deny in either direction stops pings both ways; essential keeps ping to the host and needs an egress
+ * rule only for the pings it starts. Deny both ways would say the same twice, so equal lines are one.
+ */
+function pingChecks(directions: readonly Direction[], next: FirewallState, ctx: LockoutContext): LockoutCheck[] {
+  const found = new Map<string, { missing: Direction[]; names: string; effect: string }>();
+  for (const direction of directions) {
+    const mode = otherInForce(next, direction);
+    if (mode !== 'deny' && direction === 'ingress') continue;
+    const without = PING.filter(([proto]) => !protocolAllowed(ctx.portRules, proto, direction));
+    if (!without.length) continue;
+    const over = without.length === 1 ? ` over ${without[0][2]}` : '';
+    const [title, effect] = mode === 'deny'
+      ? [`Ping to and from this host${over} stops`, 'Monitoring that pings this host, and checks that it runs with ping, fail.']
+      : [`Ping from this host${over} stops`, 'Checks that this host runs with ping fail.'];
+    const same = found.get(title);
+    if (same) same.missing.push(direction);
+    else found.set(title, { missing: [direction], names: without.map(([, name]) => name).join(' or '), effect });
+  }
+  return [...found].map(([title, { missing, names, effect }]) => {
+    const rule = missing.length === 1 ? `No permanent ${missing[0]} ALLOW rule for ${names}.` : `No permanent ALLOW rule for ${names} in either direction.`;
+    return { id: `ping-${missing.join('-')}`, status: 'warn', title, detail: `${rule} ${effect}`, fix: 'rules' };
+  });
 }
 
 /** What monitor-only recorded, and which rules start dropping, when the firewall enforces. */
@@ -279,7 +355,8 @@ function enforceChecks(ctx: LockoutContext): LockoutCheck[] {
  */
 export function lockoutChecks(previous: FirewallState, next: FirewallState, ctx: LockoutContext = {}): LockoutCheck[] {
   const changes = firewallChanges(previous, next);
-  if (!changes.length) return [];
+  const stricter = stricterOthers(previous, next);
+  if (!changes.length && !stricter.length) return [];
   const now = ctx.now ?? Date.now();
   const checks: LockoutCheck[] = agentChecks(ctx.agentOnline);
   const has = (kind: FirewallChangeKind) => changes.includes(kind);
@@ -300,6 +377,9 @@ export function lockoutChecks(previous: FirewallState, next: FirewallState, ctx:
     checks.push(...egressDenyChecks(ctx, now));
   }
 
+  const restricted = DIRECTIONS.filter((direction) => otherInForce(next, direction) !== 'allow' && (stricter.includes(direction) || activates));
+  checks.push(...pingChecks(restricted, next, ctx));
+
   const inboundWildcards = wildcardFamilies(ctx.blocklist, now);
   const egressWildcards = wildcardFamilies(ctx.egressList, now);
   if ((inboundWildcards.length || egressWildcards.length) && has('conntrack-off') && !conntrackChecked) {
@@ -313,7 +393,7 @@ export function lockoutChecks(previous: FirewallState, next: FirewallState, ctx:
     }
   }
 
-  if ((ingressDeny(next) || egressDeny(next)) && (has('deny-ingress') || has('deny-egress') || has('port-policy-on')) && next.enabled && next.monitor_only) {
+  if ((ingressDeny(next) || egressDeny(next)) && (has('deny-ingress') || has('deny-egress') || has('port-policy-on') || stricter.length) && next.enabled && next.monitor_only) {
     checks.push({ id: 'monitor-only', status: 'info', title: 'Monitor-only mode', detail: 'Deny all is logged, not enforced, until you switch to Enforce.' });
   }
 
@@ -336,6 +416,9 @@ export function lockoutChecks(previous: FirewallState, next: FirewallState, ctx:
     checks.push({ id: 'conntrack-off', status: 'info', title: 'Connection tracking turns off', detail: 'Ingress deny all cannot be used while it is off.' });
   }
 
+  // Tunnels lead the warnings: one of them may carry the operator's own access.
+  const firstWarning = checks.findIndex((check) => check.status === 'warn');
+  checks.splice(firstWarning < 0 ? checks.length : firstWarning, 0, ...restricted.flatMap((direction) => tunnelCheck(direction, ctx)));
   return checks;
 }
 
@@ -346,7 +429,7 @@ export function hasBlockingFailure(checks: readonly LockoutCheck[]): boolean {
 /** Firewall state from a config/port-policy pair (either may be missing). */
 export function firewallState(
   global: { enabled?: boolean; monitor_only?: boolean; enable_conntrack?: boolean } | null | undefined,
-  portPolicy: { enabled?: boolean; default_ingress?: string; default_egress?: string } | null | undefined,
+  portPolicy: { enabled?: boolean; default_ingress?: string; default_egress?: string; other_protocols_ingress?: string; other_protocols_egress?: string } | null | undefined,
 ): FirewallState {
   return {
     enabled: global?.enabled ?? false,
@@ -355,5 +438,7 @@ export function firewallState(
     port_policy_enabled: portPolicy?.enabled ?? false,
     default_ingress: portPolicy?.default_ingress ?? 'allow',
     default_egress: portPolicy?.default_egress ?? 'allow',
+    other_protocols_ingress: portPolicy?.other_protocols_ingress,
+    other_protocols_egress: portPolicy?.other_protocols_egress,
   };
 }

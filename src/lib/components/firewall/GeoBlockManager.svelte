@@ -5,13 +5,14 @@
 -->
 <script lang="ts">
   import './controls.css';
-  import { parseCountryCodes } from './rules';
+  import { GEO_MONITOR_ONLY, parseCountryCodes } from './rules';
 
   let {
     text = $bindable(''),
     blocked = [],
     mode = 'block',
     geoEnabled = true,
+    monitorOnly = false,
     disabled = false,
   }: {
     text?: string;
@@ -21,6 +22,7 @@
     mode?: 'block' | 'allow';
     /** Geo-blocking switch in Settings. */
     geoEnabled?: boolean;
+    monitorOnly?: boolean;
     disabled?: boolean;
   } = $props();
 
@@ -57,7 +59,7 @@
   {/if}
 
   {#if !geoEnabled}
-    <p class="geo-note" role="status">Geo-blocking is turned off in Settings. Countries you add are stored and start blocking once it is turned on.</p>
+    <p class="geo-note" role="status">Geo-blocking is off now. Saving a blocked country turns it on, for the countries already listed too. {monitorOnly ? GEO_MONITOR_ONLY : ''}</p>
   {/if}
 
   <div id={`${uid}-result`} aria-live="polite">

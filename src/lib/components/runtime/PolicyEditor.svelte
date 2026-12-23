@@ -1,6 +1,6 @@
 <!--
   PolicyEditor: create or edit a runtime enforcement policy in a drawer.
-  New policies start in Simulate. Saving an enabled
+  New policies start in Simulate with full coverage. Saving an enabled
   kill policy goes through the typed confirmation (the operator
   types the policy name); a kill policy without a narrowing match is sent
   with kill_acknowledged only after that confirmation. "Preview matches"
@@ -8,12 +8,13 @@
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { createPolicy, getTraceEvents, updatePolicy, type EnforcementPolicy, type TraceEvent, type TraceEventTypeInfo } from '#lib/api.js';
+  import { createPolicy, getTraceEvents, updatePolicy, type EnforcementPolicy, type TraceEvent, type TraceEventTypeInfo, type TraceStatus } from '#lib/api.js';
   import { createDirtyTracker } from '#lib/dirty.svelte.js';
   import { formatNumber } from '#lib/format.js';
   import type { HostScope } from '#lib/host-scope.svelte.js';
   import { base } from '#lib/paths.js';
   import { toast } from '#lib/stores/toast.js';
+  import ChoiceGroup from '#lib/components/waf-policy/ChoiceGroup.svelte';
   import Alert from '#lib/components/ui/Alert.svelte';
   import Button from '#lib/components/ui/Button.svelte';
   import ConfirmModal from '#lib/components/ui/ConfirmModal.svelte';
@@ -24,15 +25,20 @@
   import { mitreFromEventTypes } from './mitre';
   import {
     COMM_MATCH_MODES,
+    COVERAGE_CHOICES,
+    FULL_COVERAGE_KILL_NOTE,
     MIN_SEVERITY_CHOICES,
     POLICY_ACTIONS,
     defaultPolicyDraft,
     draftFromPolicy,
+    expectsNormalWorkAlerts,
     isPolicyAction,
     kernelWillDowngrade,
     needsKillAcknowledgement,
+    policySaveBody,
     policySaveTier,
     previewMatches,
+    showsCoverage,
     validatePolicyDraft,
     type DraftValidation,
     type PolicyDraft,
@@ -46,6 +52,7 @@
     prefill = null,
     eventTypes,
     range,
+    status = null,
     canConfigure = false,
     onclose,
     onsaved,
@@ -57,6 +64,8 @@
     prefill?: PolicyDraft | null;
     eventTypes: TraceEventTypeInfo[];
     range: TimeRangeKey;
+    /** The host's trace status: whether its agent applies full coverage. */
+    status?: TraceStatus | null;
     canConfigure?: boolean;
     onclose: () => void;
     onsaved: (policy: EnforcementPolicy) => void;
@@ -98,6 +107,8 @@
   });
 
   const isEdit = $derived(Boolean(policy));
+  // Older control planes ignore the field, so the choice shows only where it is known to be stored.
+  const coverageShown = $derived(showsCoverage(status, policy));
   const tier = $derived(policySaveTier(draft));
   const broadKill = $derived(needsKillAcknowledgement(draft));
   const downgrade = $derived(kernelWillDowngrade(draft));
@@ -174,10 +185,7 @@
     if (!canConfigure) return;
     const epoch = scope.epoch;
     saving = true;
-    const body: Partial<EnforcementPolicy> = { ...$state.snapshot(draft), name: draft.name.trim() };
-    // The typed confirmation is the operator's acknowledgement of a kill
-    // policy that matches every process of its event types (server guard).
-    if (needsKillAcknowledgement(draft)) body.kill_acknowledged = true;
+    const body = policySaveBody($state.snapshot(draft) as PolicyDraft, coverageShown);
     const res = policy ? await updatePolicy(projectId, policy.id, body, scope.agentId, scope.hostId) : await createPolicy(projectId, body, scope.agentId, scope.hostId);
     if (scope.isStale(epoch)) return;
     saving = false;
@@ -186,7 +194,10 @@
       serverError = res.error?.error ?? 'The policy could not be saved.';
       return;
     }
-    toast.success(policy ? `Policy "${body.name}" updated` : `Policy "${body.name}" created`, 'Policy saved');
+    const saved = policy ? `Policy "${body.name}" updated` : `Policy "${body.name}" created`;
+    const notes = res.data.warnings?.map((warning) => warning.message) ?? [];
+    if (notes.length) toast.warning(notes.join(' '), saved);
+    else toast.success(saved, 'Policy saved');
     dirty.reset();
     onsaved(res.data);
   }
@@ -321,6 +332,16 @@
       {/if}
     </fieldset>
 
+    {#if coverageShown}
+      <ChoiceGroup legend="Coverage" name="{uid}-coverage" options={COVERAGE_CHOICES} columns={2} bind:value={draft.enforcement_coverage} />
+      {#if status?.enforcement_coverage_supported === false}
+        <Alert tone="info" compact message="The connected agent does not apply full coverage yet: it applies standard coverage until it is updated." />
+      {/if}
+      {#if expectsNormalWorkAlerts(draft)}
+        <Alert tone="info" title="Expect alerts from PHP, Java and .NET" message="With full coverage an mprotect policy also records writable and executable mmap calls, and a dup3 policy also records dup2 of a socket onto standard input. PHP, Java and .NET do this in normal work. These entries are alerts only: a Kill policy does not kill for them." />
+      {/if}
+    {/if}
+
     <div class="row">
       <label class="field grow">
         <span class="label">ATT&amp;CK technique {#if mitreAuto}<span class="hint">(suggested from the event types; edit to override)</span>{/if}</span>
@@ -353,7 +374,7 @@
           Would have matched <strong>{formatNumber(preview.matched)}</strong> of the newest {formatNumber(preview.sampled)} stored events ({sampleRange === 'all' ? 'all time' : timeRangeLabel(sampleRange).toLowerCase()}).
           {#if preview.processes.length}Top processes: {preview.processes.map((p) => `${p.comm} (${formatNumber(p.count)})`).join(', ')}.{/if}
         </p>
-        <p class="hint">Stored events only: suppressed events and capture loss are not included. The agent evaluates live events the same way.</p>
+        <p class="hint">Stored events only: suppressed events and capture loss are not included. The agent evaluates live events the same way.{coverageShown && draft.enforcement_coverage === 'full' ? ' Full coverage also matches other calls, which this preview does not count.' : ''}</p>
       {:else}
         <p class="hint">Replays this policy against up to 1,000 stored events of the page time range, without saving.</p>
       {/if}
@@ -393,6 +414,7 @@
       <p>The agent sends SIGKILL to every process that matches, on {scope.agent?.hostname || 'this host'}. Misconfiguration can stop legitimate services.</p>
     {/if}
     {#if broadKill}<p>It has no narrowing match: every process that emits its events is killed, except PID 1, the agent and verified host daemons (sshd, systemd, containerd, dockerd, kubelet and names added on the host agent). Confirming records your acknowledgement.</p>{/if}
+    {#if draft.action === 'kill' && coverageShown && draft.enforcement_coverage === 'full'}<p>{FULL_COVERAGE_KILL_NOTE}</p>{/if}
     {#if preview}<p>Preview: {formatNumber(preview.matched)} of the newest {formatNumber(preview.sampled)} stored events would have matched.</p>{:else}<p>No preview was run. Consider Simulate first.</p>{/if}
   </div>
 </ConfirmModal>

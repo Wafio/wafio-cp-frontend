@@ -37,6 +37,10 @@ export interface EnforcementPolicy {
   mitre_tactic?: string;
   severity?: string;
   tags?: string[];
+  /** How far the policy reaches. Absent = standard; older control planes never send it. */
+  enforcement_coverage?: 'standard' | 'full';
+  /** On a create or update answer only. */
+  warnings?: { code: string; message: string }[];
   created_at: string;
   updated_at: string;
   hit_count: number;

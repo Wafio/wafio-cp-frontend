@@ -40,6 +40,17 @@ export const MIN_SEVERITY_CHOICES = [
   { value: 'critical', label: 'Critical only' },
 ] as const;
 
+export const COVERAGE_CHOICES: Array<{ value: 'standard' | 'full'; label: string; description: string }> = [
+  { value: 'standard', label: 'Standard', description: 'Matches only the calls the event type names, such as setuid.' },
+  { value: 'full', label: 'Full', description: 'Also matches the same action done another way, such as setresuid instead of setuid, a link instead of a rename, or a file moved onto a watched path.' },
+];
+
+/** Full coverage records calls PHP, Java and .NET make in normal work under these event types. */
+export function expectsNormalWorkAlerts(draft: Pick<PolicyDraft, 'enforcement_coverage' | 'event_types'>): boolean {
+  // No event type selected means every type.
+  return draft.enforcement_coverage === 'full' && (!draft.event_types.length || draft.event_types.some((type) => type === 'mprotect' || type === 'dup3'));
+}
+
 /** Process-name match modes for the editor. */
 export const COMM_MATCH_MODES: ReadonlyArray<{ value: CommMatchMode; label: string; help: string }> = [
   { value: 'word', label: 'Whole word', help: 'Case-insensitive; the term must be delimited by a non-letter, so nc matches nc.openbsd but not runc, and python matches python3.' },
@@ -78,6 +89,7 @@ export function defaultPolicyDraft(prefill: Partial<PolicyDraft> = {}): PolicyDr
     match_dest_ip: '',
     action: 'simulate',
     kernel_enforce: false,
+    enforcement_coverage: 'full',
     mitre_technique_id: '',
     mitre_tactic: '',
     ...prefill,
@@ -98,10 +110,37 @@ export function draftFromPolicy(policy: EnforcementPolicy): PolicyDraft {
     match_dest_port: policy.match_dest_port ?? '',
     match_dest_ip: policy.match_dest_ip ?? '',
     kernel_enforce: Boolean(policy.kernel_enforce),
+    // Never a new value on an existing policy: saving another field keeps what is stored.
+    enforcement_coverage: policy.enforcement_coverage ?? 'standard',
     mitre_technique_id: policy.mitre_technique_id ?? '',
     mitre_tactic: policy.mitre_tactic ?? '',
   };
 }
+
+/** The key is in every answer of a control plane that stores coverage, null with the agent offline. */
+export function showsCoverage(status: TraceStatus | null | undefined, policy: EnforcementPolicy | null | undefined): boolean {
+  return status?.enforcement_coverage_supported !== undefined || policy?.enforcement_coverage !== undefined;
+}
+
+/** What the editor sends. A choice that was not shown is left out, so the server keeps what it has. */
+export function policySaveBody(draft: PolicyDraft, coverageShown: boolean): Partial<EnforcementPolicy> {
+  const body: Partial<EnforcementPolicy> = { ...draft, name: draft.name.trim() };
+  if (!coverageShown) delete body.enforcement_coverage;
+  // The typed confirmation is the operator's acknowledgement of a kill
+  // policy that matches every process of its event types (server guard).
+  if (needsKillAcknowledgement(draft)) body.kill_acknowledged = true;
+  return body;
+}
+
+/** What the status switch sends: the stored policy, nothing changed but the status. */
+export function policyToggleBody(policy: EnforcementPolicy, enabled: boolean): Partial<EnforcementPolicy> {
+  const body: Partial<EnforcementPolicy> = { ...policy, enabled };
+  if (enabled && needsKillAcknowledgement(draftFromPolicy(policy))) body.kill_acknowledged = true;
+  return body;
+}
+
+/** For the Kill confirmations. */
+export const FULL_COVERAGE_KILL_NOTE = 'Full coverage also kills for the same action done another way, such as setresuid instead of setuid or a link instead of a rename.';
 
 /** A policy prefilled from an observed event, in Simulate (MITRE suggested from the event name). */
 export function draftFromEvent(event: Pick<TraceEvent, 'event_name' | 'comm'>): PolicyDraft {

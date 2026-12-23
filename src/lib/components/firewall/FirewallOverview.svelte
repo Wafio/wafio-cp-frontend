@@ -195,7 +195,7 @@
       {/if}
     </section>
   {:else if !status.running}
-    <Alert tone="info" compact message="The firewall is not running on this host, so there are no live counters." />
+    <Alert tone="info" compact message={status.never_reported ? 'No status from this host yet, so there are no live counters.' : 'The firewall is not running on this host, so there are no live counters.'} />
   {/if}
 
   <div class="ov-grid">

@@ -1,17 +1,22 @@
 <!--
   PortPolicyManager: port-rule switch and default policies with the lockout
-  guards. Edits the Settings draft; the hints
-  update as you type, and the full lockout check runs again when you save.
+  guards, and per Deny all direction what happens to protocols other than TCP
+  and UDP. Edits the Settings draft; the hints update as you type, and the full
+  lockout check runs again when you save.
 -->
 <script lang="ts">
   import './controls.css';
   import Button from '#lib/components/ui/Button.svelte';
   import Switch from '#lib/components/ui/Switch.svelte';
+  import ChoiceGroup from '#lib/components/waf-policy/ChoiceGroup.svelte';
   import type { EBPFPortPolicy, EBPFPortPolicyConfig } from '#lib/api.js';
   import { egressAllows, guardedSSHPorts, permanentIngressAllows, portRuleLabel, sshAllowed } from './rules';
+  import { applyDefaultPick, OTHER_PROTOCOLS } from './settings';
 
   let {
     value = $bindable<EBPFPortPolicyConfig>(),
+    saved = null,
+    otherSupported = undefined,
     conntrack,
     portRules = [],
     sshPorts = null,
@@ -19,6 +24,10 @@
     onaddrule,
   }: {
     value: EBPFPortPolicyConfig;
+    /** What the host has stored; the essential preselection compares against it. */
+    saved?: EBPFPortPolicyConfig | null;
+    /** `other_protocols_supported`; undefined = older control plane, the choice is not shown. */
+    otherSupported?: boolean;
     /** Connection tracking in the same draft. */
     conntrack: boolean;
     portRules?: readonly EBPFPortPolicy[];
@@ -36,26 +45,46 @@
   const outbound = $derived(egressAllows(portRules));
   const ingressDeny = $derived(value.enabled && value.default_ingress === 'deny');
   const egressDeny = $derived(value.enabled && value.default_egress === 'deny');
+  // An agent that applies neither can still go back to allow.
+  const otherOptions = $derived(OTHER_PROTOCOLS.map((option) => ({ ...option, disabled: !otherSupported && option.value !== 'allow' })));
+
+  const DEFAULTS = [
+    { direction: 'ingress', name: 'in', title: 'Ingress default', note: 'ports without a rule, new inbound connections' },
+    { direction: 'egress', name: 'out', title: 'Egress default', note: 'remote ports without a rule' },
+  ] as const;
+  const PICKS = [['allow', 'Allow all'], ['deny', 'Deny all']] as const;
 </script>
+
+{#snippet others(direction: 'ingress' | 'egress', legend: string)}
+  <ChoiceGroup
+    {legend}
+    name={`${uid}-other-${direction}`}
+    options={otherOptions}
+    columns={3}
+    disabled={disabled || !value.enabled}
+    hint={!otherSupported
+      ? "This host's agent does not apply this choice: under Deny all it passes every protocol other than TCP and UDP. Update the host agent to choose Essential or Deny."
+      : direction === 'egress' && value.other_protocols_egress !== 'allow'
+        ? 'A ping that this host starts needs an egress ALLOW rule for ICMP (ICMPv6 for IPv6).'
+        : undefined}
+    bind:value={value[`other_protocols_${direction}`]}
+  />
+{/snippet}
 
 <div class="ppm">
   <Switch bind:checked={value.enabled} {disabled} label="Apply port rules" hint="Evaluate the port rules in Access rules and the default policies below (ingress at XDP, egress at TC)." />
 
   <div class="ppm-defaults">
-    <fieldset class="ppm-group" disabled={disabled || !value.enabled}>
-      <legend>Ingress default <span class="fw-muted">(ports without a rule, new inbound connections)</span></legend>
-      <div class="fw-segmented">
-        <label><input type="radio" name={`${uid}-in`} value="allow" bind:group={value.default_ingress} />Allow all</label>
-        <label><input type="radio" name={`${uid}-in`} value="deny" bind:group={value.default_ingress} />Deny all</label>
-      </div>
-    </fieldset>
-    <fieldset class="ppm-group" disabled={disabled || !value.enabled}>
-      <legend>Egress default <span class="fw-muted">(remote ports without a rule)</span></legend>
-      <div class="fw-segmented">
-        <label><input type="radio" name={`${uid}-out`} value="allow" bind:group={value.default_egress} />Allow all</label>
-        <label><input type="radio" name={`${uid}-out`} value="deny" bind:group={value.default_egress} />Deny all</label>
-      </div>
-    </fieldset>
+    {#each DEFAULTS as { direction, name, title, note } (direction)}
+      <fieldset class="ppm-group" disabled={disabled || !value.enabled}>
+        <legend>{title} <span class="fw-muted">({note})</span></legend>
+        <div class="fw-segmented">
+          {#each PICKS as [picked, label] (picked)}
+            <label><input type="radio" name={`${uid}-${name}`} value={picked} bind:group={value[`default_${direction}`]} onchange={() => applyDefaultPick(value, saved, direction, picked, otherSupported)} />{label}</label>
+          {/each}
+        </div>
+      </fieldset>
+    {/each}
   </div>
 
   {#if ingressDeny}
@@ -74,12 +103,18 @@
       </li>
     </ul>
   {/if}
+  {#if otherSupported !== undefined && value.default_ingress === 'deny'}
+    {@render others('ingress', 'Ingress: protocols other than TCP and UDP')}
+  {/if}
   {#if egressDeny}
     <p class="ppm-warn">
       {#if !conntrack}<strong>Missing:</strong> connection tracking is off. Egress Deny all needs it; turn it on under Protections.{/if}
-      Replies to inbound connections (SSH sessions included), the agent's control-plane connection, DHCP client requests and IPv6 neighbour discovery always pass. Everything else outbound needs an egress ALLOW rule; allow DNS (53/udp) to keep name resolution working.
-      {outbound.length ? `Outbound ports that stay open: ${outbound.map((rule) => portRuleLabel(rule)).join(', ')}.` : 'No egress ALLOW rule exists yet.'}
+      Replies to inbound connections (SSH sessions included), the agent's control-plane connection, DHCP client requests and IPv6 neighbour discovery always pass. Other outbound TCP and UDP traffic needs an egress ALLOW rule; allow DNS (53/udp) to keep name resolution working.
+      {outbound.length ? `Open outbound by rule: ${outbound.map((rule) => portRuleLabel(rule)).join(', ')}.` : 'No egress ALLOW rule exists yet.'}
     </p>
+  {/if}
+  {#if otherSupported !== undefined && value.default_egress === 'deny'}
+    {@render others('egress', 'Egress: protocols other than TCP and UDP')}
   {/if}
 </div>
 
