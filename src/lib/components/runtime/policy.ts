@@ -298,11 +298,18 @@ export function policyPlacement(policy: Pick<EnforcementPolicy, 'action' | 'auto
  * cannot match it exactly and it only kills. null for other policies and hosts.
  */
 export function killBlocking(
-  policy: Pick<EnforcementPolicy, 'id' | 'action' | 'enabled'>,
+  policy: Pick<EnforcementPolicy, 'id' | 'action' | 'enabled' | 'enforcement_coverage'>,
   status: TraceStatus | null | undefined,
 ): { label: string; help: string } | null {
   if (!policy.enabled || !isEnforcingAction(policy.action) || !lsmBlocking(status)) return null;
   if (status?.lsm_policy_ids?.includes(policy.id)) {
+    // The kernel refuses the same operations under both coverages. An agent without full coverage applies standard.
+    if (policy.enforcement_coverage === 'full' && status.enforcement_coverage_supported !== false) {
+      return {
+        label: 'Blocks or kills',
+        help: 'The kernel fails the operations standard coverage matches before they take effect (BPF-LSM), then the process is killed. The calls full coverage adds, such as setresuid instead of setuid or a link instead of a rename, are not blocked: the kill follows the call.',
+      };
+    }
     return { label: 'Blocks, then kills', help: 'The kernel fails the matching operation before it takes effect (BPF-LSM), then the process is killed.' };
   }
   return {
