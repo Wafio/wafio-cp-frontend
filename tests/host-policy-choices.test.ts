@@ -1,5 +1,5 @@
 // Choices of host policies: what a default deny does with protocols other than TCP and UDP, rules for
-// protocols without ports, and the ICMP type of firewall events.
+// protocols without ports, how far a runtime policy reaches, and the ICMP type of firewall events.
 import './support/runes';
 import './support/ssr';
 import { describe, expect, test } from 'bun:test';
@@ -8,6 +8,9 @@ import { countChanges, normalizePortPolicy, otherProtocolsAfterDefault } from '.
 import { firewallState, otherProtocolChanges } from '../src/lib/components/firewall/lockout';
 import { buildAccessRules, describeAdd, icmpTypeText, portRuleLabel, protocolOptions, resolveProtocol } from '../src/lib/components/firewall/rules';
 import { accessRuleToApply, describeRemove, removeRuleToApply } from '../src/lib/host-fleet';
+import { defaultPolicyDraft, draftFromPolicy, expectsNormalWorkAlerts, policySaveBody, policyToggleBody, showsCoverage } from '../src/lib/components/runtime/policy';
+import { POLICY_TEMPLATES, templateToPolicyBody } from '../src/lib/policyTemplates';
+import type { EnforcementPolicy } from '../src/lib/api';
 
 Bun.plugin({
   name: 'app-environment-stub',
@@ -18,6 +21,7 @@ Bun.plugin({
 
 const { default: PortPolicyManager } = await import('../src/lib/components/firewall/PortPolicyManager.svelte');
 const { default: PortRuleForm } = await import('../src/lib/components/firewall/PortRuleForm.svelte');
+const { default: PolicyEditor } = await import('../src/lib/components/runtime/PolicyEditor.svelte');
 
 const denyIngress = { enabled: true, default_ingress: 'deny', default_egress: 'allow' };
 
@@ -104,6 +108,59 @@ describe('rules for protocols without ports', () => {
     const gre = await form('gre');
     expect(gre).not.toContain('>Ports</label>');
     expect(gre).toContain('blocklists still apply');
+  });
+});
+
+describe('runtime policy coverage', () => {
+  const stored = { id: 1, name: 'p', event_types: ['setuid'], action: 'kill' } as EnforcementPolicy;
+
+  test('new policies and templates start with full, stored ones keep their value', () => {
+    expect(defaultPolicyDraft().enforcement_coverage).toBe('full');
+    expect(templateToPolicyBody(POLICY_TEMPLATES[0]).enforcement_coverage).toBe('full');
+    expect(draftFromPolicy(stored).enforcement_coverage).toBe('standard');
+    expect(draftFromPolicy({ ...stored, enforcement_coverage: 'full' }).enforcement_coverage).toBe('full');
+  });
+
+  test('the alert-only note is for full mprotect and dup3 policies', () => {
+    expect(expectsNormalWorkAlerts({ enforcement_coverage: 'full', event_types: ['mprotect'] })).toBe(true);
+    expect(expectsNormalWorkAlerts({ enforcement_coverage: 'full', event_types: ['dup3'] })).toBe(true);
+    expect(expectsNormalWorkAlerts({ enforcement_coverage: 'standard', event_types: ['dup3'] })).toBe(false);
+    expect(expectsNormalWorkAlerts({ enforcement_coverage: 'full', event_types: ['execve'] })).toBe(false);
+    // No event type means every type.
+    expect(expectsNormalWorkAlerts({ enforcement_coverage: 'full', event_types: [] })).toBe(true);
+  });
+
+  test('a save carries the choice as shown, and no key when none was shown', () => {
+    const draft = draftFromPolicy(stored);
+    expect(policySaveBody(draft, true).enforcement_coverage).toBe('standard');
+    expect(policySaveBody({ ...draft, enforcement_coverage: 'full' }, true).enforcement_coverage).toBe('full');
+    expect(Object.keys(policySaveBody(defaultPolicyDraft(), false))).not.toContain('enforcement_coverage');
+  });
+
+  test('the status switch changes the status only', () => {
+    expect(policyToggleBody(stored, true)).toEqual({ ...stored, enabled: true, kill_acknowledged: true });
+    expect(policyToggleBody({ ...stored, enforcement_coverage: 'standard' }, false)).toEqual({ ...stored, enforcement_coverage: 'standard', enabled: false });
+  });
+
+  test('the coverage key or a stored value shows the choice, an older control plane does not', () => {
+    expect(showsCoverage({ enforcement_coverage_supported: null } as never, null)).toBe(true);
+    expect(showsCoverage(null, { ...stored, enforcement_coverage: 'standard' })).toBe(true);
+    expect(showsCoverage({ running: true } as never, stored)).toBe(false);
+  });
+
+  const editor = (status: Record<string, unknown> | null) =>
+    renderComponent(PolicyEditor, { open: true, projectId: 'p', scope: { hostId: 'h', agentId: 'a' }, eventTypes: [], range: '1h', canConfigure: true, status, onclose: () => {}, onsaved: () => {} } as never);
+
+  test('the editor shows the choice where it is stored, and says when the agent is too old', async () => {
+    const current = await editor({ enforcement_coverage_supported: true });
+    expect(current).toContain('Coverage');
+    expect(current).toMatch(/<input[^>]*value="full"[^>]*checked/);
+    expect(current).not.toContain('does not apply full coverage');
+    expect(await editor({ enforcement_coverage_supported: false })).toContain('applies standard coverage until it is updated');
+    const offline = await editor({ enforcement_coverage_supported: null });
+    expect(offline).toContain('value="full"');
+    expect(offline).not.toContain('does not apply full coverage');
+    expect(await editor({})).not.toContain('value="full"');
   });
 });
 
