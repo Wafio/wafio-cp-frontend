@@ -9,6 +9,7 @@
  * - TTL chips (15m / 1h / 24h / permanent, plus a custom duration).
  */
 import type { EBPFAllowlistEntry, EBPFIPListEntry, EBPFPortPolicy, EBPFPortScope } from '#lib/api.js';
+import type { SelectOption } from '#lib/components/ui/select.js';
 import { ipToBytes, ipVersion, parseCIDR, parseList } from '#lib/validation.js';
 
 export type AccessRuleType = 'block' | 'allow' | 'egress' | 'geo' | 'port';
@@ -104,9 +105,70 @@ export function portRuleKey(rule: Pick<EBPFPortPolicy, 'port' | 'proto' | 'direc
   return `${rule.port}/${(rule.proto || 'any').toLowerCase()}/${normalizeDirection(rule.direction)}`;
 }
 
+/** "22/tcp", or the protocol alone for a rule without ports (port 0). */
 export function portRuleLabel(rule: Pick<EBPFPortPolicy, 'port' | 'proto'>): string {
   const proto = (rule.proto || 'any').toLowerCase();
-  return proto === 'any' ? `${rule.port}/any` : `${rule.port}/${proto}`;
+  return rule.port === 0 ? protocolLabel(proto) : `${rule.port}/${proto}`;
+}
+
+// Protocols without ports
+
+/** The names the control plane takes; any other protocol is given by its number. */
+export const PORTLESS_PROTOCOLS = [
+  { value: 'icmp', label: 'ICMP', number: 1 },
+  { value: 'icmpv6', label: 'ICMPv6', number: 58 },
+  { value: 'igmp', label: 'IGMP', number: 2 },
+  { value: 'ipip', label: 'IPIP', number: 4 },
+  { value: 'gre', label: 'GRE', number: 47 },
+  { value: 'esp', label: 'ESP', number: 50 },
+  { value: 'ah', label: 'AH', number: 51 },
+  { value: 'vrrp', label: 'VRRP', number: 112 },
+  { value: 'sctp', label: 'SCTP', number: 132 },
+  { value: 'udplite', label: 'UDP-Lite', number: 136 },
+] as const;
+
+/** Value of the protocol list that asks for a number. */
+export const BY_NUMBER = 'number';
+
+export function isPortless(proto: string): boolean {
+  return proto !== 'tcp' && proto !== 'udp' && proto !== 'any';
+}
+
+/** "GRE", "protocol 103", "TCP", "any protocol". */
+export function protocolLabel(proto: string): string {
+  const value = proto.toLowerCase();
+  if (!value || value === 'any') return 'any protocol';
+  if (/^\d+$/.test(value)) return `protocol ${value}`;
+  return PORTLESS_PROTOCOLS.find((p) => p.value === value)?.label ?? value.toUpperCase();
+}
+
+/**
+ * Choices of the protocol list. `portless`: undefined leaves out the protocols without ports
+ * (the control plane does not take them), false shows them disabled (the agent is too old).
+ */
+export function protocolOptions(portless: boolean | undefined): SelectOption<string>[] {
+  const ported = [
+    { value: 'tcp', label: 'TCP' },
+    { value: 'udp', label: 'UDP' },
+    { value: 'any', label: 'Any protocol' },
+  ];
+  if (portless === undefined) return ported;
+  const group = portless ? 'Without ports' : 'Without ports (needs a newer host agent)';
+  return [
+    ...ported.map((option) => ({ ...option, group: 'With ports' })),
+    ...PORTLESS_PROTOCOLS.map((p) => ({ value: p.value, label: `${p.label} (${p.number})`, group, disabled: !portless })),
+    { value: BY_NUMBER, label: 'Another protocol number', group, disabled: !portless },
+  ];
+}
+
+/** The `proto` to send for a list choice and the typed number. */
+export function resolveProtocol(choice: string, number: string): { proto: string; error: string | null } {
+  if (choice !== BY_NUMBER) return { proto: choice, error: null };
+  const text = number.trim();
+  const n = Number(text);
+  if (!/^\d{1,3}$/.test(text) || n < 1 || n > 255) return { proto: '', error: 'Enter a protocol number from 1 to 255.' };
+  if (n === 6 || n === 17) return { proto: '', error: `${n} is ${n === 6 ? 'TCP' : 'UDP'}: choose it in the list and give the ports.` };
+  return { proto: String(n), error: null };
 }
 
 const ICMP_TYPES: Record<number, string> = {
@@ -119,6 +181,36 @@ const ICMPV6_TYPES: Record<number, string> = {
   133: 'router solicitation', 134: 'router advertisement', 135: 'neighbor solicitation', 136: 'neighbor advertisement',
   137: 'redirect', 143: 'multicast listener report v2',
 };
+
+const protocolNumber = (proto: string) => PORTLESS_PROTOCOLS.find((p) => p.value === proto.toLowerCase())?.number ?? Number(proto);
+
+/** IPIP, GRE, ESP and AH carry tunnels. */
+export const isTunnelProtocol = (proto: string) => [4, 47, 50, 51].includes(protocolNumber(proto));
+
+const covers = (rule: Pick<EBPFPortPolicy, 'direction'>, direction: 'ingress' | 'egress') => normalizeDirection(rule.direction) === direction || rule.direction === 'both';
+
+/** A permanent ALLOW rule without ports lets `proto` in `direction`, as the control plane's guard reads it. */
+export function protocolAllowed(rules: readonly EBPFPortPolicy[] | null | undefined, proto: string, direction: 'ingress' | 'egress'): boolean {
+  return (rules ?? []).some((rule) => rule.port === 0 && rule.action === 'allow' && isPermanentPortRule(rule) && protocolNumber(rule.proto) === protocolNumber(proto) && covers(rule, direction));
+}
+
+/** Removing `rule` lets a Deny all default drop the tunnel protocol it kept open. */
+export function removalStopsTunnel(
+  rule: EBPFPortPolicy,
+  rules: readonly EBPFPortPolicy[],
+  portPolicy: { enabled: boolean; default_ingress: string; default_egress: string; other_protocols_ingress?: string; other_protocols_egress?: string } | null | undefined,
+): boolean {
+  if (rule.port !== 0 || rule.action !== 'allow' || !isTunnelProtocol(rule.proto) || !portPolicy?.enabled) return false;
+  const rest = rules.filter((other) => portRuleKey(other) !== portRuleKey(rule));
+  return (['ingress', 'egress'] as const).some(
+    (direction) => portPolicy[`default_${direction}`] === 'deny' && (portPolicy[`other_protocols_${direction}`] ?? 'allow') !== 'allow' && covers(rule, direction) && !protocolAllowed(rest, rule.proto, direction),
+  );
+}
+
+/** What the DELETE call of a port rule row sends. */
+export function portRuleTarget(rule: AccessRule): { port: number; proto: string; direction: string } {
+  return { port: rule.port?.port ?? 0, proto: rule.port?.proto ?? 'any', direction: rule.port?.direction ?? 'ingress' };
+}
 
 /** "echo request (type 8)"; the number alone for a type without a common name. */
 export function icmpTypeText(proto: string, type: number): string {
@@ -145,9 +237,9 @@ export function permanentIngressAllows(rules: readonly EBPFPortPolicy[] | null |
   return (rules ?? []).filter(isPermanentIngressAllow);
 }
 
-/** Egress (or both-direction) ALLOW rules that have not expired. */
+/** Egress (or both-direction) ALLOW rules on a port that have not expired: what keeps TCP and UDP open. */
 export function egressAllows(rules: readonly EBPFPortPolicy[] | null | undefined, now = Date.now()): EBPFPortPolicy[] {
-  return (rules ?? []).filter((rule) => rule.action === 'allow' && (rule.direction === 'egress' || rule.direction === 'both') && !isExpired(rule.expires_at, now));
+  return (rules ?? []).filter((rule) => rule.port > 0 && rule.action === 'allow' && (rule.direction === 'egress' || rule.direction === 'both') && !isExpired(rule.expires_at, now));
 }
 
 // Dataplane lookup (mirrors shared/hostpolicy/firewall_validation.go)
@@ -326,7 +418,8 @@ export function buildAccessRules(sources: AccessRuleSources, now = Date.now()): 
       label: portRuleLabel(rule),
       action: normalizeAction(rule.action),
       direction: normalizeDirection(rule.direction),
-      proto: (rule.proto || 'any').toLowerCase(),
+      // The label of a rule without ports is its protocol already.
+      proto: rule.port === 0 ? undefined : (rule.proto || 'any').toLowerCase(),
       addedAt: rule.added_at,
       expiresAt: rule.expires_at || undefined,
       permanent: isPermanentPortRule(rule),
@@ -748,8 +841,9 @@ export function describeAdd(request: AccessRuleAdd): string {
         : `Block inbound traffic from ${count(request.codes.length, 'country', 'countries')}`;
     case 'port': {
       const verb = request.action === 'allow' ? 'Allow' : request.action === 'log' ? 'Log' : 'Drop';
-      const proto = request.proto === 'any' ? 'any protocol' : request.proto.toUpperCase();
+      const proto = protocolLabel(request.proto);
       const direction = request.direction === 'both' ? 'both directions' : request.direction;
+      if (request.ports[0] === 0) return `${verb} ${proto}, ${direction}, ${expiry(request.ttlMs)}`;
       return `${verb} ${proto} on ${count(request.ports.length, 'port')} (${request.ports.join(', ')}), ${direction}, ${expiry(request.ttlMs)}`;
     }
   }
@@ -799,7 +893,7 @@ export function addWarnings(request: AccessRuleAdd, ctx: AddContext = {}): strin
     if (request.action === 'drop' && request.direction !== 'egress' && request.ports.includes(22)) {
       warnings.push('Dropping port 22 inbound closes SSH to this host unless your address is allowlisted.');
     }
-    if (request.action === 'allow' && request.direction !== 'egress' && request.ttlMs !== undefined && ctx.portPolicy?.default_ingress === 'deny') {
+    if (request.action === 'allow' && request.direction !== 'egress' && request.ttlMs !== undefined && ctx.portPolicy?.default_ingress === 'deny' && request.ports[0] !== 0) {
       warnings.push('An expiring ALLOW rule does not keep SSH open under ingress Deny all; only a permanent TCP ALLOW on the SSH port counts.');
     }
     if (request.action === 'drop' && request.direction !== 'egress' && request.ttlMs !== undefined && ctx.portPolicy?.default_ingress === 'deny' && request.ports.includes(DEFAULT_SSH_PORT)) {

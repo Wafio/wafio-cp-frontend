@@ -11,7 +11,7 @@
   import { page } from '$app/state';
   import { beforeNavigate, goto } from '$app/navigation';
   import { base } from '#lib/paths.js';
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import PageHeader from '#lib/components/ui/PageHeader.svelte';
   import Tabs from '#lib/components/ui/Tabs.svelte';
   import Alert from '#lib/components/ui/Alert.svelte';
@@ -93,6 +93,7 @@
     buildAccessRules,
     describeAdd,
     portRuleLabel,
+    portRuleTarget,
     type AccessRule,
     type AccessRuleAdd,
     type AccessRuleFilter,
@@ -100,24 +101,26 @@
     type ListWindow,
   } from '#lib/components/firewall/rules.js';
   import {
-    describeChange,
-    firewallChanges,
+    changeLines,
     firewallChangeTier,
     firewallState,
     lockoutChecks,
     type CheckFix,
-    type FirewallState,
     type LockoutCheck,
     type LockoutContext,
   } from '#lib/components/firewall/lockout.js';
   import {
-    changedParts,
     countChanges,
-    draftState,
     normalizeConfig,
     normalizePortPolicy,
-    saveOrder,
+    rebaseDraft,
+    settingsRequests,
+    settingsReview,
+    neverReported,
+    shownProtocolSupport,
     validateSettings,
+    writeAfterRead,
+    type ProtocolAnswer,
     type SettingsDraft,
   } from '#lib/components/firewall/settings.js';
   import { FIREWALL_TABS, firewallSearch, readFirewallUrl, type FirewallTab, type LiveView } from '#lib/components/firewall/tabs.js';
@@ -169,6 +172,9 @@
   let configError = $state<string | null>(null);
   let portPolicyError = $state<string | null>(null);
   let serverPortPolicy = $state<EBPFPortPolicyConfig | null>(null);
+  /** `other_protocols_supported` of the port-policy answer; undefined on older control planes. */
+  let protocolAnswer = $state<ProtocolAnswer | null>(null);
+  const protocolSupport = $derived(shownProtocolSupport(protocolAnswer, hostId, neverReported(status, host)));
   let portRules = $state<EBPFPortPolicy[]>([]);
   let blocklist = $state<EBPFIPListEntry[]>([]);
   let allowlist = $state<EBPFAllowlistEntry[]>([]);
@@ -254,6 +260,7 @@
     configError = null;
     portPolicyError = null;
     serverPortPolicy = null;
+    protocolAnswer = null;
     portRules = [];
     blocklist = [];
     allowlist = [];
@@ -363,9 +370,18 @@
       draft = fresh;
       settingsDirty.reset();
     } else {
-      // Keep the edits; compare them against what the host has now.
+      // Untouched values follow the host, so a save never puts back what someone else changed.
+      draft = rebaseDraft(settingsDirty.baseline, $state.snapshot(draft) as SettingsDraft, fresh);
       settingsDirty.reset(fresh);
     }
+  }
+
+  const NOT_READ = 'Could not read the current settings, so nothing was changed. Try again.';
+
+  /** Reads both documents again before a write that sends them whole. */
+  async function refreshSettings(epoch: number): Promise<boolean> {
+    await Promise.all([loadConfig(epoch), loadPortPolicies(epoch)]);
+    return !scope.isStale(epoch) && !configError && !portPolicyError;
   }
 
   async function loadConfig(epoch: number) {
@@ -392,7 +408,8 @@
     }
     portPolicyError = null;
     portRules = res.data?.policies ?? [];
-    const next = normalizePortPolicy(res.data?.config);
+    protocolAnswer = { hostId: hid, supported: res.data?.other_protocols_supported };
+    const next = normalizePortPolicy(res.data?.config, protocolAnswer.supported);
     const changed = !serverPortPolicy || countChanges(serverPortPolicy, next) > 0;
     serverPortPolicy = next;
     if (changed) syncSettings();
@@ -459,7 +476,8 @@
     if (portRes.data) {
       portPolicyError = null;
       portRules = portRes.data.policies ?? [];
-      const next = normalizePortPolicy(portRes.data.config);
+      protocolAnswer = { hostId: hid, supported: portRes.data.other_protocols_supported };
+      const next = normalizePortPolicy(portRes.data.config, protocolAnswer.supported);
       const changed = !serverPortPolicy || countChanges(serverPortPolicy, next) > 0;
       serverPortPolicy = next;
       if (changed) syncSettings();
@@ -681,67 +699,83 @@
     };
   }
 
-  function changeLines(previous: FirewallState, next: FirewallState, others: number): string[] {
-    const lines = firewallChanges(previous, next).map(describeChange);
-    if (others > 0) lines.push(`${others} other ${others === 1 ? 'setting' : 'settings'} (limits, logging, detection)`);
-    return lines;
+  const CHANGED = 'The settings on this host changed while this was open. Check the list again.';
+
+  const currentReview = () => settingsReview(settingsDirty.baseline as SettingsDraft, $state.snapshot(draft) as SettingsDraft, lockoutContext());
+
+  function settingsGuard({ changes, checks, tier }: ReturnType<typeof settingsReview>): NonNullable<typeof guard> {
+    return {
+      kind: 'settings',
+      title: `Apply firewall settings to ${hostName}?`,
+      changes,
+      checks,
+      tier: tier === 'none' ? 'simple' : tier,
+      confirmLabel: 'Save and apply',
+      tone: tier === 'typed' ? 'danger' : 'warning',
+    };
+  }
+
+  /** Closes and opens the confirmation again, so a typed name starts empty. */
+  async function reopen(next: NonNullable<typeof guard>) {
+    guard = null;
+    // A busy dialog disables the name field, and focus would miss it and the message above it.
+    guardBusy = false;
+    await tick();
+    guard = next;
+    guardError = CHANGED;
   }
 
   async function requestSave() {
     if (!draft || !canConfigure || saving) return;
     if (Object.keys(settingsErrors).length) return;
     const epoch = scope.epoch;
-    if (!rulesLoaded) {
-      // Busy from the first click: a second one must not start a second save.
-      saving = true;
-      try {
-        await loadRules(epoch);
-      } finally {
-        saving = false;
-      }
+    // Busy from the first click: a second one must not start a second save.
+    saving = true;
+    let current = false;
+    try {
+      current = await refreshSettings(epoch);
+      if (!rulesLoaded) await loadRules(epoch);
+    } finally {
+      saving = false;
     }
     if (scope.isStale(epoch) || !draft) return;
-    const baseline = settingsDirty.baseline as SettingsDraft;
-    const snapshot = $state.snapshot(draft) as SettingsDraft;
-    const previous = draftState(baseline);
-    const next = draftState(snapshot);
-    const modeFields = countChanges(previous, next);
-    const others = Math.max(0, countChanges(baseline, snapshot) - modeFields);
-    const checks = lockoutChecks(previous, next, lockoutContext());
-    const tier = firewallChangeTier(previous, next);
+    if (!current) {
+      saveError = NOT_READ;
+      return;
+    }
+    const review = currentReview();
     saveError = null;
-    if (tier === 'none' && checks.length === 0) {
-      await saveSettings();
+    if (review.tier === 'none' && review.checks.length === 0) {
+      await saveSettings(review.changes);
       return;
     }
     guardError = null;
-    guard = {
-      kind: 'settings',
-      title: `Apply firewall settings to ${hostName}?`,
-      changes: changeLines(previous, next, others),
-      checks,
-      tier,
-      confirmLabel: 'Save and apply',
-      tone: tier === 'typed' ? 'danger' : 'warning',
-    };
+    guard = settingsGuard(review);
   }
 
-  async function saveSettings(): Promise<boolean> {
+  async function saveSettings(shown: readonly string[]): Promise<boolean> {
     if (!draft) return false;
     const epoch = scope.epoch;
-    const [pid, aid, hid] = ids();
-    const snapshot = $state.snapshot(draft) as SettingsDraft;
-    const parts = changedParts(settingsDirty.baseline as SettingsDraft, snapshot);
     saving = true;
     saveError = null;
     saveWarnings = [];
+    // Again: someone may have saved while the confirmation was open.
+    const result = await writeAfterRead(() => refreshSettings(epoch), () => currentReview().changes, shown, () => sendSettings(epoch));
+    if (scope.isStale(epoch)) return false;
+    saving = false;
+    if (result === 'unread') saveError = NOT_READ;
+    if (result === 'changed') await reopen(settingsGuard(currentReview()));
+    return result === 'done';
+  }
+
+  async function sendSettings(epoch: number): Promise<boolean> {
+    const [pid, aid, hid] = ids();
     let failure: string | null = null;
     let warnings: FirewallWarning[] = [];
-    for (const part of saveOrder(snapshot)) {
-      if (!parts[part]) continue;
+    for (const { part, body } of settingsRequests(settingsDirty.baseline as SettingsDraft, $state.snapshot(draft) as SettingsDraft)) {
       const res = part === 'config'
-        ? await updateEBPFConfig(pid, snapshot.config, aid, hid)
-        : await updateEBPFPortPolicyConfig(pid, snapshot.portPolicy, aid, hid);
+        ? await updateEBPFConfig(pid, body, aid, hid)
+        : await updateEBPFPortPolicyConfig(pid, body, aid, hid);
       if (scope.isStale(epoch)) return false;
       if (res.error) {
         failure = firewallErrorMessage(res.error);
@@ -753,7 +787,6 @@
     // Reload what the host has now; a partial save must not look complete.
     await Promise.all([loadConfig(epoch), loadPortPolicies(epoch), loadStatus(epoch)]);
     if (scope.isStale(epoch)) return false;
-    saving = false;
     if (failure) {
       saveError = failure;
       return false;
@@ -778,32 +811,50 @@
     }
     const epoch = scope.epoch;
     enforceBusy = true;
-    if (!serverConfig) await loadConfig(epoch);
+    const current = await refreshSettings(epoch);
     if (!rulesLoaded) await loadRules(epoch);
     if (scope.isStale(epoch)) return;
     enforceBusy = false;
+    if (!current) {
+      toast.error(NOT_READ, 'Cannot switch');
+      return;
+    }
     if (!serverConfig) {
       toast.error('The host has not reported its firewall configuration yet.', 'Cannot switch');
       return;
     }
-    const previous = firewallState(serverConfig.global, serverPortPolicy);
-    const next = { ...previous, monitor_only: false };
-    const tier = firewallChangeTier(previous, next);
     guardError = null;
-    guard = {
+    guard = enforceGuard(enforceReview());
+  }
+
+  function enforceReview() {
+    const previous = firewallState(serverConfig?.global, serverPortPolicy);
+    const next = { ...previous, monitor_only: false };
+    return { changes: changeLines(previous, next), checks: lockoutChecks(previous, next, lockoutContext()), tier: firewallChangeTier(previous, next) };
+  }
+
+  function enforceGuard({ changes, checks, tier }: ReturnType<typeof enforceReview>): NonNullable<typeof guard> {
+    return {
       kind: 'enforce',
       title: `Switch ${hostName} to Enforce?`,
-      changes: changeLines(previous, next, 0),
-      checks: lockoutChecks(previous, next, lockoutContext()),
+      changes,
+      checks,
       tier,
       confirmLabel: 'Enforce',
       tone: tier === 'typed' ? 'danger' : 'warning',
     };
   }
 
-  async function applyEnforce(): Promise<boolean> {
-    if (!serverConfig) return false;
+  async function applyEnforce(shown: readonly string[]): Promise<boolean> {
     const epoch = scope.epoch;
+    const result = await writeAfterRead(async () => (await refreshSettings(epoch)) && serverConfig !== null, () => enforceReview().changes, shown, () => sendEnforce(epoch));
+    if (scope.isStale(epoch)) return false;
+    if (result === 'unread') guardError = NOT_READ;
+    if (result === 'changed') await reopen(enforceGuard(enforceReview()));
+    return result === 'done';
+  }
+
+  async function sendEnforce(epoch: number): Promise<boolean> {
     const [pid, aid, hid] = ids();
     const config = structuredClone($state.snapshot(serverConfig)) as EBPFFullConfig;
     config.global.monitor_only = false;
@@ -825,14 +876,14 @@
     if (!guard || guardBusy) return;
     guardBusy = true;
     guardError = null;
-    const ok = guard.kind === 'settings' ? await saveSettings()
+    const ok = guard.kind === 'settings' ? await saveSettings(guard.changes)
       : guard.kind === 'geo' ? geoPending !== null && (await applyGeo(geoPending))
-      : await applyEnforce();
+      : await applyEnforce(guard.changes);
     guardBusy = false;
     if (ok) {
       guard = null;
       geoPending = null;
-    } else if (guard?.kind === 'settings') guardError = saveError;
+    } else if (guard?.kind === 'settings') guardError = saveError ?? guardError;
     else if (guard?.kind === 'geo') guardError = geoError;
   }
 
@@ -966,7 +1017,7 @@
       // An allowed country (allow mode): the panel's confirmation showed the allow-mode warning.
       : rule.type === 'geo' && rule.action === 'allow' ? await updateEBPFGeoPolicy(pid, { allowed_countries: [{ code: rule.target, allowed: false }], allow_acknowledged: true }, aid, hid)
       : rule.type === 'geo' ? await updateEBPFGeoBlocked(pid, [{ code: rule.target, blocked: false }], aid, hid)
-      : await deleteEBPFPortPolicy(pid, { port: rule.port?.port ?? 0, proto: rule.port?.proto ?? 'any', direction: rule.port?.direction ?? 'ingress' }, aid, hid);
+      : await deleteEBPFPortPolicy(pid, portRuleTarget(rule), aid, hid);
     if (scope.isStale(epoch)) return null;
     if (res.error) return firewallErrorMessage(res.error);
     saveWarnings = firewallWarningsOf(res.data);
@@ -1131,6 +1182,8 @@
               {canConfigure}
               {portRules}
               {sshPorts}
+              savedPortPolicy={serverPortPolicy}
+              otherProtocolsSupported={protocolSupport}
               onsave={requestSave}
               ondiscard={discardSettings}
               onaddrule={() => openAdd('port')}
@@ -1165,6 +1218,7 @@
   disabled={!canConfigure}
   {sshPorts}
   {allowlistPortsSupported}
+  protocolRules={protocolSupport}
   onsubmit={submitAdd}
   onclose={() => (addOpen = false)}
 />

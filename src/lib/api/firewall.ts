@@ -396,16 +396,24 @@ export interface EBPFPortPolicy {
   expires_at?: string;
 }
 
+/** What a default deny does with protocols other than TCP and UDP. */
+export type OtherProtocols = 'allow' | 'essential' | 'deny';
+
 export interface EBPFPortPolicyConfig {
   enabled: boolean;
   default_ingress: string; // "allow" | "deny"
   default_egress: string;  // "allow" | "deny"
+  // Absent = allow. A save without the field keeps the stored value.
+  other_protocols_ingress?: OtherProtocols;
+  other_protocols_egress?: OtherProtocols;
 }
 
 export interface EBPFPortPoliciesSnapshot {
   config: EBPFPortPolicyConfig;
   policies: EBPFPortPolicy[];
   count: number;
+  /** The host's agent applies the other-protocols settings and rules without ports. Absent on older control planes. */
+  other_protocols_supported?: boolean;
 }
 
 export async function getEBPFPortPolicies(projectId: string, agentId?: string, hostId?: string, signal?: AbortSignal) {

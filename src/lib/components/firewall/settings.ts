@@ -7,8 +7,8 @@
  * (shared/hostpolicy/firewall_validation.go) so errors show next to the field
  * instead of as a toast after the request.
  */
-import type { EBPFFullConfig, EBPFPortPolicyConfig } from '#lib/api.js';
-import { firewallState, type FirewallState } from './lockout';
+import type { EBPFFullConfig, EBPFPortPolicyConfig, OtherProtocols } from '#lib/api.js';
+import { changeLines, firewallChangeTier, firewallState, lockoutChecks, type FirewallState, type LockoutContext } from './lockout';
 
 export interface SettingsDraft {
   config: EBPFFullConfig;
@@ -35,12 +35,42 @@ export function normalizeConfig(value: unknown): EBPFFullConfig | null {
   };
 }
 
-export function normalizePortPolicy(value: Partial<EBPFPortPolicyConfig> | null | undefined): EBPFPortPolicyConfig {
-  return {
+export const OTHER_PROTOCOLS: ReadonlyArray<{ value: OtherProtocols; label: string; description: string }> = [
+  { value: 'allow', label: 'Allow', description: 'Every protocol other than TCP and UDP passes, including ping and VPN tunnels.' },
+  { value: 'essential', label: 'Essential', description: 'Only network error messages, ping to this server and answers to its own allowed traffic pass; VPN tunnels such as IPsec or GRE need a rule.' },
+  { value: 'deny', label: 'Deny', description: 'Only what the network connection itself needs passes; ping and tunnels stop unless a rule allows them.' },
+];
+
+function otherProtocols(value: unknown): OtherProtocols {
+  return value === 'essential' || value === 'deny' ? value : 'allow';
+}
+
+/** `otherSupported` undefined: the control plane has no other-protocols setting, so the draft carries none. */
+export function normalizePortPolicy(value: Partial<EBPFPortPolicyConfig> | null | undefined, otherSupported?: boolean): EBPFPortPolicyConfig {
+  const config: EBPFPortPolicyConfig = {
     enabled: value?.enabled ?? false,
     default_ingress: value?.default_ingress === 'deny' ? 'deny' : 'allow',
     default_egress: value?.default_egress === 'deny' ? 'deny' : 'allow',
   };
+  if (otherSupported !== undefined) {
+    // Always explicit: the control plane keeps a value left out, so a change back to allow must be sent.
+    config.other_protocols_ingress = otherProtocols(value?.other_protocols_ingress);
+    config.other_protocols_egress = otherProtocols(value?.other_protocols_egress);
+  }
+  return config;
+}
+
+/**
+ * The other-protocols choice after the operator picks a default: essential when this turns a saved
+ * allow into deny, otherwise what is saved.
+ */
+export function otherProtocolsAfterDefault(
+  picked: string,
+  saved: { default: string; other: OtherProtocols | undefined },
+  supported: boolean,
+): OtherProtocols {
+  const other = otherProtocols(saved.other);
+  return supported && picked === 'deny' && saved.default === 'allow' && other === 'allow' ? 'essential' : other;
 }
 
 export function draftState(draft: SettingsDraft): FirewallState {
@@ -51,6 +81,90 @@ const UINT32_MAX = 4_294_967_295;
 
 function isWholeNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+/** What a save changes, for the confirmation dialog. */
+export function settingsReview(baseline: SettingsDraft, draft: SettingsDraft, ctx: LockoutContext) {
+  const previous = draftState(baseline);
+  const next = draftState(draft);
+  return {
+    changes: changeLines(previous, next, countChanges(baseline, draft) - countChanges(previous, next)),
+    checks: lockoutChecks(previous, next, ctx),
+    tier: firewallChangeTier(previous, next),
+  };
+}
+
+/** Values the operator did not change (`draft` equals `base`) follow the server; edited ones stay. */
+export function rebaseDraft<T>(base: unknown, draft: T, fresh: T): T {
+  if (!draft || typeof draft !== 'object') return Object.is(base, draft) ? fresh : draft;
+  const before = base as Record<string, unknown> | undefined;
+  const edited = draft as Record<string, unknown>;
+  const current = fresh as Record<string, unknown>;
+  const keys = new Set([...Object.keys(edited), ...Object.keys(current)]);
+  return Object.fromEntries([...keys].map((key) => [key, rebaseDraft(before?.[key], edited[key], current[key])])) as T;
+}
+
+/**
+ * The port-policy save. The control plane needs `enabled` and both defaults every time, and keeps an
+ * other-protocols choice that is left out, so only a changed one is sent.
+ */
+export function portPolicyBody(baseline: EBPFPortPolicyConfig, draft: EBPFPortPolicyConfig): EBPFPortPolicyConfig {
+  const body = { ...draft };
+  for (const key of ['other_protocols_ingress', 'other_protocols_egress'] as const) {
+    if (body[key] === baseline[key]) delete body[key];
+  }
+  return body;
+}
+
+export type SettingsRequest = { part: 'config'; body: EBPFFullConfig } | { part: 'portPolicy'; body: EBPFPortPolicyConfig };
+
+/** The writes of a save, in the order the lockout guard accepts them; an unchanged document is not sent. */
+export function settingsRequests(baseline: SettingsDraft, draft: SettingsDraft): SettingsRequest[] {
+  const changed = changedParts(baseline, draft);
+  return saveOrder(draft)
+    .filter((part) => changed[part])
+    .map((part): SettingsRequest => (part === 'config' ? { part, body: draft.config } : { part, body: portPolicyBody(baseline.portPolicy, draft.portPolicy) }));
+}
+
+/**
+ * A confirmed write of whole documents. The host is read first, and nothing is written when the read
+ * failed or when the change now says something the operator has not seen.
+ */
+export async function writeAfterRead(read: () => Promise<boolean>, lines: () => readonly string[], shown: readonly string[], write: () => Promise<boolean>): Promise<'done' | 'failed' | 'unread' | 'changed'> {
+  if (!(await read())) return 'unread';
+  const now = lines();
+  if (now.length && now.join('\n') !== shown.join('\n')) return 'changed';
+  return (await write()) ? 'done' : 'failed';
+}
+
+/** The support flag of a port-policy answer, with the host it was read for. */
+export interface ProtocolAnswer {
+  hostId: string;
+  supported: boolean | undefined;
+}
+
+/** An older control plane does not always say never_reported; its host record then has no info. */
+export function neverReported(status: { never_reported?: boolean; running?: boolean } | null, host: { host_info?: unknown } | null): boolean {
+  return status?.never_reported ?? (!status?.running && host !== null && !host.host_info);
+}
+
+/**
+ * What the choices show. An answer read for another host says nothing. The server also answers
+ * "not supported" for a host that never reported, of which nothing is known yet.
+ */
+export function shownProtocolSupport(answer: ProtocolAnswer | null, hostId: string, unreported: boolean): boolean | undefined {
+  if (answer?.hostId !== hostId) return undefined;
+  return answer.supported === false && unreported ? true : answer.supported;
+}
+
+/** Sets the other-protocols choice of the direction whose default the operator just picked. */
+export function applyDefaultPick(value: EBPFPortPolicyConfig, saved: EBPFPortPolicyConfig | null, direction: 'ingress' | 'egress', picked: 'allow' | 'deny', supported: boolean | undefined): void {
+  if (supported === undefined) return;
+  value[`other_protocols_${direction}`] = otherProtocolsAfterDefault(
+    picked,
+    { default: saved?.[`default_${direction}`] ?? 'allow', other: saved?.[`other_protocols_${direction}`] },
+    supported,
+  );
 }
 
 /** Field errors keyed by path ("rate.window_ms"); empty when the draft is valid. */

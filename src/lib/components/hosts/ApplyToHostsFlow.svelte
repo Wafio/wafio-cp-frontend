@@ -16,10 +16,11 @@
   import Button from '#lib/components/ui/Button.svelte';
   import Alert from '#lib/components/ui/Alert.svelte';
   import Select from '#lib/components/ui/Select.svelte';
+  import ProtocolField from '#lib/components/firewall/ProtocolField.svelte';
   import Spinner from '#lib/components/ui/Spinner.svelte';
   import AddRulesDrawer from '#lib/components/firewall/AddRulesDrawer.svelte';
-  import { applyFirewallToHosts, type FleetHost, type HostApplyResponse, type HostTargets } from '#lib/api.js';
-  import { describeAdd, parseAddressList, parsePortInput, type AccessRuleAdd, type RuleDirection } from '#lib/components/firewall/rules.js';
+  import { applyFirewallToHosts, getEBPFPortPolicies, type FleetHost, type HostApplyResponse, type HostTargets } from '#lib/api.js';
+  import { describeAdd, isPortless, isTunnelProtocol, parseAddressList, parsePortInput, resolveProtocol, type AccessRuleAdd, type RuleDirection } from '#lib/components/firewall/rules.js';
   import { firewallErrorMessage } from '#lib/components/firewall/guard-codes.js';
   import { tierFor, typedConfirmationMatches } from '#lib/confirm-tiers.js';
   import {
@@ -69,11 +70,6 @@
   } = $props();
 
   const uid = $props.id();
-  const PROTO_OPTIONS = [
-    { value: 'tcp', label: 'TCP' },
-    { value: 'udp', label: 'UDP' },
-    { value: 'any', label: 'Any' },
-  ];
   const DIRECTION_OPTIONS: { value: RuleDirection; label: string }[] = [
     { value: 'ingress', label: 'Ingress' },
     { value: 'egress', label: 'Egress' },
@@ -101,6 +97,9 @@
   let removeText = $state('');
   let removePorts = $state('');
   let removeProto = $state('tcp');
+  let removeNumber = $state('');
+  /** True once a target host's answer shows the control plane takes rules without ports. */
+  let protocolRules = $state<true | undefined>(undefined);
   let removeDirection = $state<RuleDirection>('ingress');
 
   let preview = $state<HostApplyResponse | null>(null);
@@ -128,6 +127,7 @@
     removeText = '';
     removePorts = '';
     removeProto = 'tcp';
+    removeNumber = '';
     removeDirection = 'ingress';
     preview = null;
     result = null;
@@ -153,6 +153,11 @@
   });
 
   const removeBuilt = $derived.by((): { request: FirewallRemove | null; problem: string | null } => {
+    if (removeType === 'port' && isPortless(removeProto)) {
+      const protocol = resolveProtocol(removeProto, removeNumber);
+      if (protocol.error) return { request: null, problem: protocol.error };
+      return { request: { type: 'port', ports: [0], proto: protocol.proto, direction: removeDirection }, problem: null };
+    }
     if (removeType === 'port') {
       const parsed = parsePortInput(removePorts);
       if (parsed.error) return { request: null, problem: parsed.error };
@@ -163,6 +168,8 @@
     if (parsed.invalid.length) return { request: null, problem: 'Fix or remove the entries that are not valid.' };
     return { request: { type: removeType, addresses: parsed.valid }, problem: null };
   });
+
+  const removesTunnel = $derived(mode === 'remove' && removeBuilt.request?.type === 'port' && isTunnelProtocol(removeBuilt.request.proto));
 
   const built = $derived.by((): { payload: FirewallApplyPayload | null; text: string; problem: string | null } => {
     if (mode === 'remove') {
@@ -189,7 +196,16 @@
     return fleet.find((h) => h.id === id)?.name ?? preview?.results.find((r) => r.host_id === id)?.host_name ?? '';
   }
 
+  /** Only the control plane's version matters here; the dry run checks each target's agent. */
+  async function probeProtocolRules() {
+    const host = candidates.find((h) => h.protection.agents.host);
+    if (!host || protocolRules) return;
+    const res = await getEBPFPortPolicies(projectId, undefined, host.id);
+    if (typeof res.data?.other_protocols_supported === 'boolean') protocolRules = true;
+  }
+
   async function goTo(next: Step, keepError = false) {
+    if (next === 'rule') void probeProtocolRules();
     if (!keepError) error = null;
     step = next;
     await tick();
@@ -329,17 +345,16 @@
         </fieldset>
         {#if removeType === 'port'}
           <div class="rm-grid">
-            <label class="rm-field">Ports<input type="text" bind:value={removePorts} placeholder="22, 8080" autocomplete="off" /></label>
-            <div class="rm-field">
-              <label for={`${uid}-rm-proto`}>Protocol</label>
-              <Select id={`${uid}-rm-proto`} class="rm-select" options={PROTO_OPTIONS} bind:value={removeProto} />
-            </div>
+            {#if !isPortless(removeProto)}
+              <label class="rm-field">Ports<input type="text" bind:value={removePorts} placeholder="22, 8080" autocomplete="off" /></label>
+            {/if}
+            <ProtocolField bind:proto={removeProto} bind:number={removeNumber} portless={protocolRules} />
             <div class="rm-field">
               <label for={`${uid}-rm-direction`}>Direction</label>
               <Select id={`${uid}-rm-direction`} class="rm-select" options={DIRECTION_OPTIONS} bind:value={removeDirection} />
             </div>
           </div>
-          <p class="hint">Removes the port rule with exactly this port, protocol and direction; hosts without it report Unchanged.</p>
+          <p class="hint">Removes the port rule with exactly this {isPortless(removeProto) ? 'protocol' : 'port, protocol'} and direction; hosts without it report Unchanged.</p>
         {:else}
           <label class="rm-field">Addresses or CIDR prefixes, one per line or separated by commas
             <textarea rows="5" bind:value={removeText} autocomplete="off" spellcheck="false"></textarea>
@@ -350,6 +365,7 @@
       {/if}
     {:else if step === 'preview' && preview}
       <p class="lead">{built.text} on {hostCountPhrase(preview.total)}. Nothing has been written yet.</p>
+      {#if removesTunnel}<Alert tone="warning" compact message="On a host with Deny all that restricts other protocols, a tunnel that uses this protocol can stop." />{/if}
       <ApplyResultsTable response={preview} caption="Dry run result per host" />
       {#if !wouldIds.length}
         <Alert tone="warning" compact message="No host would change. Go back to adjust the hosts or the rule." />
@@ -390,6 +406,7 @@
     open={drawerOpen}
     initialType={request && request.type !== 'geo' ? request.type : 'block'}
     types={['block', 'allow', 'egress', 'port']}
+    {protocolRules}
     multiHost
     hostCount={targetCount}
     onsubmit={(r) => { request = r; return Promise.resolve(null); }}
@@ -412,7 +429,7 @@
   .rm-types label { display: inline-flex; align-items: center; gap: var(--sp-2); cursor: pointer; }
   .rm-legend { width: 100%; padding: 0; margin-bottom: var(--sp-1); font-size: var(--fs-xs); font-weight: var(--fw-medium); }
   .rm-grid { display: flex; flex-wrap: wrap; gap: var(--sp-3); }
-  .rm-field { display: grid; gap: var(--sp-1); font-size: var(--fs-xs); color: var(--text-secondary); }
+  .rm-field { display: grid; gap: var(--sp-1); align-content: start; font-size: var(--fs-xs); color: var(--text-secondary); }
   .rm-grid :global(.rm-select) { min-width: 8rem; }
   .rm-field input, .rm-field textarea, .typed {
     box-sizing: border-box;

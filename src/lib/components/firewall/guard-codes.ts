@@ -21,7 +21,7 @@ const ERROR_TEXT: Record<string, { hint: string }> = {
   ALLOWLIST_NESTING_TOO_DEEP: { hint: 'More than four nested expiring allowlist entries cover one address; merge them or make one of the four longest permanent.' },
   BLOCKLIST_NESTING_TOO_DEEP: { hint: 'More than four nested expiring blocklist entries cover one address; merge them or make one of the four longest permanent.' },
   IP_LIST_FULL: { hint: 'The list does not fit the kernel map (counted in prefixes); remove entries or merge addresses into CIDR prefixes.' },
-  PORT_POLICY_INVALID: { hint: 'Port rules need a port from 1 to 65535, action allow, drop or log, protocol tcp, udp or any, and direction ingress, egress or both.' },
+  PORT_POLICY_INVALID: { hint: 'Use a port from 1 to 65535 with tcp, udp or any, action allow, drop or log, and direction ingress, egress or both. A rule for a protocol without ports takes no port and only allows.' },
   CONTROL_PLANE_UNPINNED: { hint: 'The agent has not pinned the control-plane address yet; add a permanent egress ALLOW for DNS (53/udp) or wait until the agent reconnects.' },
   FIREWALL_DATAPLANE_OUTDATED: { hint: 'The host runs older eBPF objects without the reply and control-plane exemptions; update the host agent first.' },
   // Port-scoped allowlist entries.

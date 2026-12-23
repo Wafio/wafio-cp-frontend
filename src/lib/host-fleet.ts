@@ -20,7 +20,7 @@ import type {
   HostApplyResult,
   HostApplyStatus,
 } from './api';
-import type { AccessRuleAdd, RuleDirection } from './components/firewall/rules';
+import { protocolLabel, type AccessRuleAdd, type RuleDirection } from './components/firewall/rules';
 import { filterHosts } from './host-nav';
 import { hasUnsafeChars } from './validation';
 import type { ReadonlyURLSearchParams } from '$app/state';
@@ -272,6 +272,7 @@ export function describeRemove(request: FirewallRemove): string {
     case 'port': {
       const proto = request.proto === 'any' ? 'any protocol' : request.proto.toUpperCase();
       const direction = request.direction === 'both' ? 'both directions' : request.direction;
+      if (request.ports[0] === 0) return `Remove the ${protocolLabel(request.proto)} rule (${direction})`;
       return `Remove ${n(request.ports.length, 'port rule')} (${request.ports.join(', ')}, ${proto}, ${direction})`;
     }
   }
