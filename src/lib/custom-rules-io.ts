@@ -119,6 +119,7 @@ function conditionError(raw: unknown, index: number): string | null {
   if (typeof raw.value === 'string' && raw.value.length > 2048) return `${at}: value is longer than 2048 characters`;
   if (raw.negate !== undefined && typeof raw.negate !== 'boolean') return `${at}: negate must be true or false`;
   if (raw.case_sensitive !== undefined && typeof raw.case_sensitive !== 'boolean') return `${at}: case_sensitive must be true or false`;
+  if (raw.each_value !== undefined && typeof raw.each_value !== 'boolean') return `${at}: each_value must be true or false`;
   if (raw.transforms !== undefined) {
     if (!Array.isArray(raw.transforms)) return `${at}: transforms must be a list`;
     if (raw.transforms.length > 16) return `${at}: more than 16 transforms`;

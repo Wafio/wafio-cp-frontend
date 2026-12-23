@@ -85,7 +85,7 @@
         { sig: 'waf_body_contains(str)', desc: 'True when the first 4 KB of the body contain str.', insert: 'waf_body_contains("sqlmap")' },
         { sig: 'waf_field(field)', desc: 'Any condition field, as GUI rules read it: param:user.email (query, form, multipart or JSON), json:/items/*/sku, form:tags, multipart:avatar. Values joined; "" when absent.', insert: 'waf_field("param:user.email")' },
         { sig: 'waf_values(field)', desc: 'Like waf_field, as a list with one entry per value.', insert: 'waf_values("json:/items/*/sku")' },
-        { sig: 'waf_json()', desc: 'The JSON body parsed (first 64 KB, not the 4 KB body variable) as objects and lists, or null.', insert: 'waf_json()' },
+        { sig: 'waf_json()', desc: 'The JSON body parsed (up to 1 MiB, 64 KB on older agents; not the 4 KB body variable) as objects and lists, or null.', insert: 'waf_json()' },
         { sig: 'waf_path_match(glob)', desc: 'True when the path matches a glob such as /admin*.', insert: 'waf_path_match("/admin*")' },
         { sig: 'waf_cidr_match(ip, cidr)', desc: 'True when the IP is inside the CIDR range.', insert: 'waf_cidr_match(ip, "10.0.0.0/8")' },
       ],

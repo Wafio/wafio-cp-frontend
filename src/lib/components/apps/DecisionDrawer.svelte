@@ -29,7 +29,7 @@
     tuningDraftFromDecision,
     tuningRuleHref,
   } from './decision-actions';
-  import { actionLabel, analyzeMethodLabel, coverageGapNote, coverageLabel, engineLabel, enginesLogOnlyOf, enginesOffOf, gapFlags, inspectionGapNote, logOnlyNote, SCRIPT_COVERAGE_FLAGS, scriptIncompleteNote, statusLabel, strengthLabel } from './decision-format';
+  import { actionLabel, analyzeMethodLabel, coverageGapNote, coverageLabel, engineLabel, enginesLogOnlyOf, enginesOffOf, gapFlags, inspectionGapNote, logOnlyNote, RULE_COVERAGE_FLAGS, ruleCoverageNote, SCRIPT_COVERAGE_FLAGS, scriptIncompleteNote, statusLabel, strengthLabel } from './decision-format';
 
   let {
     decision,
@@ -68,8 +68,8 @@
 
   const gap = $derived(d ? isInspectionGap(d) : false);
   const scriptIncomplete = $derived(d ? isScriptIncomplete(d) : false);
-  // Flags that mean part of the request was not scanned; a script flag says the script did not finish.
-  const scanGapFlags = $derived(flags.filter((flag) => !SCRIPT_COVERAGE_FLAGS.includes(flag)));
+  // Flags that mean part of the request was not scanned; script and custom rule flags say what a rule did not do.
+  const scanGapFlags = $derived(flags.filter((flag) => !SCRIPT_COVERAGE_FLAGS.includes(flag) && !RULE_COVERAGE_FLAGS.includes(flag)));
 
   let blockOpen = $state(false);
   let blocking = $state(false);
@@ -188,6 +188,7 @@
               {#if flags.length > 0}
                 <span class="dd-tags">{#each flags as flag (flag)}<Badge tone="warning" title={flag}>{coverageLabel(flag)}</Badge>{/each}</span>
                 {#if scanGapFlags.length > 0}<span class="dd-muted dd-block">{coverageGapNote()}</span>{/if}
+                {#if flags.some((flag) => RULE_COVERAGE_FLAGS.includes(flag))}<span class="dd-muted dd-block">{ruleCoverageNote()}</span>{/if}
               {:else}
                 <span title="Agents that predate coverage reporting also show Complete">Complete</span>
               {/if}

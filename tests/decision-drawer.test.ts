@@ -4,7 +4,7 @@ import './support/runes';
 import './support/ssr';
 import { describe, expect, test } from 'bun:test';
 import type { WAFDecisionRow } from '../src/lib/api';
-import { coverageGapNote, inspectionGapNote, scriptIncompleteNote, statusLabel } from '../src/lib/components/apps/decision-format';
+import { coverageGapNote, inspectionGapNote, scriptIncompleteNote, statusLabel, ruleCoverageNote } from '../src/lib/components/apps/decision-format';
 import { renderComponent } from './support/ssr';
 
 // The UI barrel pulls in PageHeader, which reads `dev` from SvelteKit.
@@ -164,6 +164,13 @@ describe('decision drawer', () => {
     expect(html).toContain(scriptIncompleteNote());
     expect(html).toContain(inspectionGapNote());
     expect(html).toContain(coverageGapNote());
+  });
+
+  test('a body the custom rules did not read is about the rules, not a scan gap', async () => {
+    const html = await render(decision({ action: 'log', score: 0, categories: ['CustomRule'], analyze_method: 'custom_rule', match_detail: 'coverage:rule_body_unread', coverage: 'rule_body_unread' }));
+    expect(html).toContain('Custom rules did not read the whole body');
+    expect(html).toContain(ruleCoverageNote());
+    expect(html).not.toContain(coverageGapNote());
   });
 
   test('a decision that matched something keeps the tuning action and has no gap explanation', async () => {

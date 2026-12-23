@@ -471,6 +471,7 @@
             requireRouting={assigned}
             prefixLine={prefixLine}
             prefixLocked={prefixLocked}
+            bodySpool={assignment?.body_spool}
             disabled={!ctx.canConfigure || routingRedacted}
             hiddenHeaderValues={routingRedacted && Boolean(app.proxy_header_values_set || route?.proxy_header_values_set)}
             bind:dirty={routingDirty}

@@ -63,6 +63,10 @@ export interface ProxyForm {
   trustedProxies: string;
   /** proxy_config.reject_invalid_path_encoding; missing/null = true. */
   rejectInvalidPathEncoding: boolean;
+  /** proxy_config.body_spool false; missing/null = false here (the agent writes long uploads to files). */
+  keepUploadsInMemory: boolean;
+  /** The loaded proxy_config had body_spool. */
+  bodySpoolStored: boolean;
   reqHeaders: HeaderRule[];
   respHeaders: HeaderRule[];
   /**
@@ -145,6 +149,8 @@ export function defaultProxyForm(): ProxyForm {
     trustForwarded: false,
     trustedProxies: '',
     rejectInvalidPathEncoding: true,
+    keepUploadsInMemory: false,
+    bodySpoolStored: false,
     reqHeaders: [],
     respHeaders: [],
     extra: {},
@@ -225,6 +231,7 @@ export const MANAGED_PROXY_KEYS: readonly string[] = Object.freeze([
   'trust_forwarded',
   'trusted_proxies',
   'reject_invalid_path_encoding',
+  'body_spool',
 ]);
 
 /**
@@ -277,6 +284,8 @@ export function proxyFormFrom(pc: ProxyConfig | null | undefined): ProxyForm {
     trustedProxies: Array.isArray(cfg.trusted_proxies) ? cfg.trusted_proxies.filter((v): v is string => typeof v === 'string').join('\n') : '',
     // Missing or null means on (the agent default); only explicit false opts out.
     rejectInvalidPathEncoding: cfg.reject_invalid_path_encoding !== false,
+    keepUploadsInMemory: cfg.body_spool === false,
+    bodySpoolStored: typeof cfg.body_spool === 'boolean',
     reqHeaders: headerRulesFrom(cfg.req_headers),
     respHeaders: headerRulesFrom(cfg.resp_headers),
     extra: unmanagedProxyKeys(cfg),
@@ -386,6 +395,8 @@ export function proxyConfigFrom(p: ProxyForm): ProxyConfig {
     trust_forwarded: p.trustForwarded,
     trusted_proxies: trustedProxyList(p),
     reject_invalid_path_encoding: p.rejectInvalidPathEncoding,
+    // A write without body_spool keeps the stored value, so turning the files on again has to send true.
+    ...(p.keepUploadsInMemory ? { body_spool: false } : p.bodySpoolStored ? { body_spool: true } : {}),
   };
 }
 
@@ -649,6 +660,16 @@ export const FCGI_INDEX_HINT = `Default: ${DEFAULT_FCGI_INDEX}. A folder that ha
 
 export const FCGI_KEEP_CONN_HINT =
   'Same as nginx fastcgi_keep_conn. Off, the agent opens a new connection to PHP-FPM for each request. Turn it on only if PHP is at least 8.2.36, 8.3.37, 8.4.28 or 8.5.13 for its 8.2, 8.3, 8.4 or 8.5 series; 8.1 and older are not fixed. Unfixed PHP-FPM can run part of a request body as a second request (CVE-2026-129289). Agents released before this option ignore it and keep connections open.';
+
+export const KEEP_UPLOADS_HINT =
+  "On, long uploads are not written to the server's disk. Many at once then take much more memory: twenty of 64 MiB take over 1 GiB.";
+
+/** The line under "Keep large uploads in memory": false = the agent is older, null = it never connected. */
+export function bodySpoolLine(support: boolean | null | undefined): { tone: 'warning' | 'info'; text: string } | null {
+  if (support === false) return { tone: 'warning', text: 'The WAF agent of this application is older and never writes uploads to disk, so this switch changes nothing until the agent is upgraded.' };
+  if (support === null) return { tone: 'info', text: 'The WAF agent of this application has not reported yet whether it writes long uploads to disk.' };
+  return null;
+}
 
 export const PATH_UPSTREAMS_MAX = 32;
 

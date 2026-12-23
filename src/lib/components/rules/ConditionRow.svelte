@@ -13,6 +13,7 @@
     FIELD_GROUPS,
     OPERATORS,
     TRANSFORM_GROUPS,
+    eachValueApplies,
     isKnownOperator,
     type ConditionRowModel,
   } from './registry';
@@ -22,9 +23,11 @@
     onremove: () => void;
     /** Human position of the row ("1", "2", …) for accessible names. */
     rowId: string;
+    /** Action of the Match & act rule; absent in a tuning scope. */
+    action?: string;
   }
 
-  let { cond = $bindable(), onremove, rowId }: Props = $props();
+  let { cond = $bindable(), onremove, rowId, action = undefined }: Props = $props();
 
   const uid = $props.id();
   let fxOpen = $state(false);
@@ -147,6 +150,13 @@
     <Icon data={trash} scale={0.85} aria-hidden="true" />
   </button>
 
+  {#if eachValueApplies(cond, action)}
+    <label class="crow-each">
+      <input type="checkbox" bind:checked={cond.eachValue} />
+      <span>Check each value on its own: if a name such as role is sent twice, one matching value is enough.</span>
+    </label>
+  {/if}
+
   {#if fxOpen}
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <div
@@ -198,6 +208,18 @@
   .crow:focus-within { border-color: var(--border-strong); }
 
   .crow-cell { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+
+  .crow-each {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    min-height: 30px;
+    font-size: var(--fs-sm);
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .crow-each input { flex-shrink: 0; margin: 0; accent-color: var(--accent); }
 
   .crow-input {
     width: 100%;
@@ -299,6 +321,7 @@
   @media (max-width: 860px) {
     .crow { grid-template-columns: 1fr; }
     .crow-del { width: 100%; }
+    .crow-each { min-height: 44px; }
     .crow-fx-pop { width: calc(100% - 2 * var(--sp-3)); }
   }
 </style>

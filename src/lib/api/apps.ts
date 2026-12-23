@@ -30,6 +30,8 @@ export interface ProxyConfig {
   trusted_proxies?: string[] | null;
   /** Reject paths with invalid percent-encoding (400); missing/null = true. */
   reject_invalid_path_encoding?: boolean | null;
+  /** False keeps long uploads in the agent's memory; missing/null = true. A write without the key keeps the stored value. */
+  body_spool?: boolean | null;
   /** A path the application lives under; it is removed before the request reaches the application. Absent = none. */
   strip_path_prefix?: string;
   /** Paths that go to another backend, at most 32. Absent, null or empty = none. */

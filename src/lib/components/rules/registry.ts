@@ -23,6 +23,8 @@ export interface ConditionRowModel {
   caseSensitive: boolean;
   transforms: string[];
   bodyScope: 'all' | 'key' | 'value';
+  /** The condition also holds for any one value of its target; see eachValueApplies. */
+  eachValue: boolean;
 }
 
 let rowSeq = 0;
@@ -33,7 +35,8 @@ export function newRowId(): string {
   return `cond-${rowSeq}`;
 }
 
-export function emptyConditionRow(): ConditionRowModel {
+/** A new condition. A tuning scope passes false: the setting changes nothing there. */
+export function emptyConditionRow(eachValue = true): ConditionRowModel {
   return {
     id: newRowId(),
     fieldType: 'path',
@@ -44,6 +47,7 @@ export function emptyConditionRow(): ConditionRowModel {
     caseSensitive: false,
     transforms: [],
     bodyScope: 'all',
+    eachValue,
   };
 }
 
@@ -348,6 +352,8 @@ export function conditionToRow(c: CustomRuleCondition): ConditionRowModel {
     caseSensitive: c.case_sensitive === true,
     transforms: Array.isArray(c.transforms) ? c.transforms.filter((t) => ALL_TRANSFORMS.includes(t)) : [],
     bodyScope: c.body_scope === 'key' || c.body_scope === 'value' ? c.body_scope : 'all',
+    // Absent is off: a stored rule shows what is stored.
+    eachValue: c.each_value === true,
   };
 }
 
@@ -367,6 +373,8 @@ export function rowToCondition(row: ConditionRowModel): CustomRuleCondition {
     negate: row.negate,
     case_sensitive: row.caseSensitive,
     transforms: [...row.transforms],
+    // Always sent: an update that leaves the key out keeps the stored value.
+    each_value: row.eachValue,
   };
   if (def?.jsonScope) cond.body_scope = row.bodyScope;
   return cond;
@@ -374,6 +382,27 @@ export function rowToCondition(row: ConditionRowModel): CustomRuleCondition {
 
 export function rowsToConditions(rows: ConditionRowModel[]): CustomRuleCondition[] {
   return rows.map(rowToCondition);
+}
+
+// The operators and targets the control plane tests value by value (internal/engine/rule_values.go).
+const EACH_VALUE_OPERATORS = new Set([
+  'contains', 'contains_word', 'starts_with', 'ends_with', 'equals', 'matches', 'wildcard', 'cidr', 'in',
+  'len_gt', 'num_gt', 'num_ge', 'num_lt', 'num_le',
+]);
+const EACH_VALUE_FIELDS = new Set([
+  'json', 'json_pointer', 'param', 'query', 'form', 'multipart', 'multipart_filename', 'multipart_content_type',
+  'header', 'cookie',
+]);
+
+/** True when "check each value" changes what this condition of a Match & act rule with `action` matches. */
+export function eachValueApplies(row: ConditionRowModel, action: string | undefined): boolean {
+  return (
+    (action === 'block' || action === 'challenge' || action === 'log') &&
+    !row.negate &&
+    !row.transforms.includes('length') &&
+    EACH_VALUE_OPERATORS.has(row.operator) &&
+    EACH_VALUE_FIELDS.has(row.fieldType)
+  );
 }
 
 /**
