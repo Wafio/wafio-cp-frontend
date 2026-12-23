@@ -36,6 +36,13 @@ describe('a stopped firewall', () => {
     expect(html).not.toContain('Next try');
   });
 
+  test('warns when a connected agent gives a reason, and is otherwise as before', async () => {
+    expect(await banner(stopped({ down_reason: 'attach XDP: device busy' }))).toContain('status-degraded');
+    for (const status of [stopped(), stopped({ agent_online: false, down_reason: 'attach XDP: device busy' })]) {
+      expect(await banner(status)).toContain('status-disabled');
+    }
+  });
+
   test('shows the reason as text, not markup', async () => {
     const html = await banner(stopped({ down_reason: '<img src=x onerror=alert(1)>' }));
     expect(html).not.toContain('<img');

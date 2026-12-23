@@ -49,7 +49,8 @@
     if (status.running) return { dot: 'offline', label: 'Agent offline, last known state: active', detail: 'Rules stay loaded in the kernel, but this page cannot see current traffic.' };
     if (online && neverReported) return { dot: 'degraded', label: 'No status from this host yet', detail: 'The agent is connected. If this does not change, restart it with --ebpf to attach XDP/TC.' };
     if (neverReported) return { dot: 'offline', label: status.agent_last_seen ? 'Agent offline' : 'Agent has never connected', detail: 'Install or restart the host agent to manage its firewall.' };
-    return { dot: 'disabled', label: 'Firewall stopped', detail: status.down_reason || 'The agent reports that XDP/TC programs are not attached.' };
+    // A reason means it failed to start, which is not the same as switched off.
+    return { dot: online && status.down_reason ? 'degraded' : 'disabled', label: 'Firewall stopped', detail: status.down_reason || 'The agent reports that XDP/TC programs are not attached.' };
   });
   // Only a connected agent's time is worth showing; the page's status poll keeps it current.
   const nextTry = $derived(!status.running && online ? nextTryText(status.next_retry_at) : '');
