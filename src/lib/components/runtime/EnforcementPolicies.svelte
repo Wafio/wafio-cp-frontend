@@ -19,7 +19,7 @@
   import DateTime from '#lib/components/ui/DateTime.svelte';
   import type { DataTableColumn } from '#lib/components/ui/types.js';
   import CopyRuntimeFlow from '#lib/components/hosts/CopyRuntimeFlow.svelte';
-  import { hasEnforcingPolicies, isPolicyAction, killBlocking, needsKillAcknowledgement, policyMatchSummary, policyPlacement, policySaveTier, draftFromPolicy } from './policy';
+  import { FULL_COVERAGE_KILL_NOTE, hasEnforcingPolicies, isPolicyAction, killBlocking, needsKillAcknowledgement, policyMatchSummary, policyPlacement, policySaveTier, policyToggleBody, draftFromPolicy } from './policy';
 
   let {
     projectId,
@@ -96,9 +96,7 @@
   async function setEnabled(policy: EnforcementPolicy, enabled: boolean) {
     if (!canConfigure) return;
     toggling = policy.id;
-    const body: Partial<EnforcementPolicy> = { ...policy, enabled };
-    if (enabled && needsKillAcknowledgement(draftFromPolicy(policy))) body.kill_acknowledged = true;
-    const res = await updatePolicy(projectId, policy.id, body, scope.agentId, scope.hostId);
+    const res = await updatePolicy(projectId, policy.id, policyToggleBody(policy, enabled), scope.agentId, scope.hostId);
     if (stale()) return;
     toggling = null;
     confirmEnable = null;
@@ -106,7 +104,10 @@
       toast.error(res.error.error || 'The policy could not be updated.', 'Policy not changed');
       return;
     }
-    toast.success(`Policy "${policy.name}" ${enabled ? 'enabled' : 'disabled'}`, 'Policy updated');
+    const changed = `Policy "${policy.name}" ${enabled ? 'enabled' : 'disabled'}`;
+    const notes = res.data?.warnings?.map((warning) => warning.message) ?? [];
+    if (notes.length) toast.warning(notes.join(' '), changed);
+    else toast.success(changed, 'Policy updated');
     await load();
   }
 
@@ -197,6 +198,7 @@
         {@const blocking = killBlocking(policy, traceStatus)}
         <span title={placement.help}>{placement.label}</span>
         {#if blocking}<br /><span class="muted" title={blocking.help}>{blocking.label}</span>{/if}
+        {#if policy.enforcement_coverage === 'full'}<br /><span class="muted">Full coverage</span>{/if}
       {:else if column.key === 'hit_count'}
         <span class="num">{formatNumber(policy.hit_count)}</span>
       {:else if column.key === 'status'}
@@ -242,6 +244,7 @@
     <div class="confirm-body">
       <p>The agent sends SIGKILL to every matching process. Misconfiguration can stop legitimate services.</p>
       <p>Match: {policyMatchSummary(confirmEnable).join(' · ')}.</p>
+      {#if confirmEnable.enforcement_coverage === 'full'}<p>{FULL_COVERAGE_KILL_NOTE}</p>{/if}
       {#if needsKillAcknowledgement(draftFromPolicy(confirmEnable))}<p>It has no narrowing match (UID 0, “/”, system directories such as /usr/ or /tmp/ and terms shorter than 3 characters do not narrow): every process that emits its events is killed, except PID 1, the agent and verified host daemons (sshd, systemd, containerd, dockerd, kubelet and names added on the host agent). Confirming records your acknowledgement.</p>{/if}
     </div>
   {/if}

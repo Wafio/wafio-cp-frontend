@@ -67,6 +67,14 @@ test('allow-mode add request is described as widening and skips the geo-off warn
   expect(addWarnings({ type: 'geo', codes: ['CN'] }, { geoEnabled: false })).toHaveLength(1);
 });
 
+test('a block add with geo off names every country that starts to be filtered', () => {
+  expect(addWarnings({ type: 'geo', codes: ['CN', 'RU'] }, { geoEnabled: false, blockedCountries: ['KP', 'CN'] })).toEqual([
+    'Geo-blocking is off now. Saving turns it on for every listed country: North Korea (KP), China (CN), Russia (RU).',
+  ]);
+  expect(addWarnings({ type: 'geo', codes: ['CN'] }, { geoEnabled: true, blockedCountries: ['KP'] })).toEqual([]);
+  expect(addWarnings({ type: 'geo', codes: ['CN'] }, { geoEnabled: false, monitorOnly: true })[0]).toContain('logged, not dropped');
+});
+
 test('live event reason labels allow-mode geo drops', () => {
   expect(eventReasonLabel({ reason: 'geoblock', geo_mode: 'allow' })).toBe('Geo (allow mode)');
   expect(eventReasonLabel({ reason: 'geoblock', rule_id: 2 })).toBe('Geo (allow mode)');

@@ -434,6 +434,9 @@
     {:else if lossNotice}
       <Alert tone="info" compact message={`${lossNotice.title}: ${lossNotice.detail} Details in the Agent tab.`} />
     {/if}
+    {#each status?.coverage_warnings ?? [] as warning}
+      <Alert tone="warning" compact message={warning} />
+    {/each}
 
     {#if initError}
       <Alert tone="error" message={initError} />
@@ -546,6 +549,7 @@
     prefill={policyEditor?.prefill ?? null}
     {eventTypes}
     range={url.range}
+    {status}
     {canConfigure}
     onclose={() => (policyEditor = null)}
     onsaved={() => {

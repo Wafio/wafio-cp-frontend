@@ -27,6 +27,8 @@
     countByType,
     filterAccessRules,
     removalLocksOut,
+    removalStopsTunnel,
+    geoTurnsOnText,
     timeLeft,
     type AccessRule,
     type AccessRuleFilter,
@@ -46,6 +48,7 @@
     portPolicy = null,
     portRules = [],
     geoEnabled = true,
+    monitorOnly = false,
     sshPorts = null,
     onadd,
     onremove,
@@ -65,6 +68,7 @@
     portPolicy?: EBPFPortPolicyConfig | null;
     portRules?: readonly EBPFPortPolicy[];
     geoEnabled?: boolean;
+    monitorOnly?: boolean;
     /** sshd ports the host agent reported (host_info.ssh_ports); empty = 22. */
     sshPorts?: readonly number[] | null;
     /** Opens the add drawer with a type preselected. */
@@ -113,6 +117,15 @@
   const pendingLocksOut = $derived(
     pending?.type === 'port' && pending.port ? removalLocksOut(pending.port, portRules, portPolicy, sshPorts) : false,
   );
+  const pendingStopsTunnel = $derived(
+    pending?.type === 'port' && pending.port ? removalStopsTunnel(pending.port, portRules, portPolicy) : false,
+  );
+  // The countries that stay listed: saving that list turns a switched-off filter on again.
+  const pendingFiltered = $derived(
+    pending?.type === 'geo' && pending.action !== 'allow' && !geoEnabled
+      ? rules.filter((rule) => rule.type === 'geo' && rule.key !== pending?.key).map((rule) => rule.target)
+      : [],
+  );
 
   const REMOVE_TEXT: Record<AccessRuleType, (rule: AccessRule) => { title: string; message: string }> = {
     block: (rule) => ({ title: 'Remove blocked address?', message: `Traffic from ${rule.label} is no longer dropped.` }),
@@ -120,8 +133,8 @@
     egress: (rule) => ({ title: 'Remove blocked destination?', message: `Outbound traffic to ${rule.label} is no longer dropped.` }),
     geo: (rule) => rule.action === 'allow'
       ? { title: 'Remove allowed country?', message: `Allow mode is on: new inbound connections from ${rule.label} (${rule.target}) are dropped once it leaves the allowed countries.` }
-      : { title: 'Unblock country?', message: `Traffic from ${rule.label} (${rule.target}) is no longer dropped.` },
-    port: (rule) => ({ title: 'Remove port rule?', message: `The ${DIRECTION_TEXT[rule.direction].toLowerCase()} ${ACTION_TEXT[rule.action].toUpperCase()} rule for ${rule.label} is removed; the port falls back to the default policy.` }),
+      : { title: 'Unblock country?', message: geoEnabled && !monitorOnly ? `Traffic from ${rule.label} (${rule.target}) is no longer dropped.` : `${rule.label} (${rule.target}) is taken off the blocked list.` },
+    port: (rule) => ({ title: 'Remove port rule?', message: `The ${DIRECTION_TEXT[rule.direction].toLowerCase()} ${ACTION_TEXT[rule.action].toUpperCase()} rule for ${rule.label} is removed; ${rule.port?.port === 0 ? 'the protocol' : 'the port'} falls back to the default policy.` }),
   };
   const pendingText = $derived(pending ? REMOVE_TEXT[pending.type](pending) : { title: '', message: '' });
 
@@ -247,6 +260,12 @@
         {#each GEO_ALLOW_CONSEQUENCES as line (line)}<li>{line}</li>{/each}
       </ul>
     {/if}
+    {#if pendingFiltered.length}
+      <Alert tone="warning" title="Geo-blocking turns on" message={geoTurnsOnText(pendingFiltered, monitorOnly)} />
+    {/if}
+    {#if pendingStopsTunnel}
+      <Alert tone="warning" title="A tunnel may stop" message={`Without this rule, Deny all drops ${pending?.label}. A tunnel that uses it and ends on this host can stop.`} />
+    {/if}
     {#if pendingLocksOut}
       <Alert tone="error" title="This would lock the host out" message="This rule keeps the SSH port open over TCP while ingress Deny all is on; without it SSH to this host would be dropped and the control plane refuses the change (SSH_ALLOW_REQUIRED). Add another permanent TCP ALLOW for the SSH port first, or set the ingress default to Allow all in Settings." />
     {/if}
@@ -255,7 +274,7 @@
 </ConfirmModal>
 
 <style>
-  .rules { display: grid; gap: var(--sp-3); min-width: 0; }
+  .rules { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); min-width: 0; }
   .rules-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-3); }
   .rules-filter { border: 0; margin: 0; padding: 0; min-width: 0; }
   .rules-actions { display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: var(--sp-2); margin-left: auto; min-width: 0; }

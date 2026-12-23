@@ -47,7 +47,7 @@
   const view = $derived.by((): { dot: StatusKind; label: string; detail: string } => {
     if (status.running && online) return { dot: 'online', label: 'Firewall active', detail: 'XDP and TC programs are attached and reporting.' };
     if (status.running) return { dot: 'offline', label: 'Agent offline, last known state: active', detail: 'Rules stay loaded in the kernel, but this page cannot see current traffic.' };
-    if (online && neverReported) return { dot: 'degraded', label: 'Agent online, kernel firewall not enabled', detail: 'The agent is connected but does not push firewall status. Restart it with --ebpf to attach XDP/TC.' };
+    if (online && neverReported) return { dot: 'degraded', label: 'No status from this host yet', detail: 'The agent is connected. If this does not change, restart it with --ebpf to attach XDP/TC.' };
     if (neverReported) return { dot: 'offline', label: status.agent_last_seen ? 'Agent offline' : 'Agent has never connected', detail: 'Install or restart the host agent to manage its firewall.' };
     return { dot: 'disabled', label: 'Firewall stopped', detail: 'The agent reports that XDP/TC programs are not attached.' };
   });

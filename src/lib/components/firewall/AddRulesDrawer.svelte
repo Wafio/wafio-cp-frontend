@@ -22,13 +22,17 @@
     ACCESS_RULE_TYPES,
     accessRuleType,
     addWarnings,
+    countryName,
     allowAddProblem,
     allowPortsLabel,
     parsePortScopes,
     describeAdd,
+    isPortless,
     parseAddressList,
     parseCountryCodes,
     parsePortInput,
+    portRuleLabel,
+    resolveProtocol,
     resolveTtl,
     type AccessRuleAdd,
     type AccessRuleType,
@@ -51,6 +55,7 @@
     sshPorts = null,
     allowlistPortsSupported = false,
     types = undefined,
+    protocolRules = undefined,
     multiHost = false,
     hostCount = undefined,
     onsubmit,
@@ -74,6 +79,8 @@
     allowlistPortsSupported?: boolean;
     /** Rule types offered (default: all). */
     types?: readonly AccessRuleType[];
+    /** Rules without ports: undefined = not offered, false = the host's agent is too old. */
+    protocolRules?: boolean;
     /** The rule is for several hosts: no per-host feature gate here, review names the host count. */
     multiHost?: boolean;
     /** Number of target hosts, for the multi-host review text. */
@@ -96,6 +103,7 @@
   let allowScope = $state<'all' | 'ports'>('all');
   let allowPortsText = $state('');
   let proto = $state('tcp');
+  let protoNumber = $state('');
   let direction = $state<RuleDirection>('ingress');
   let action = $state<RuleAction>('allow');
   let ttl = $state<TtlKey>('permanent');
@@ -120,6 +128,7 @@
     ipText = '';
     geoText = '';
     ports = '';
+    protoNumber = '';
     allowScope = 'all';
     allowPortsText = '';
     ttl = 'permanent';
@@ -128,7 +137,7 @@
     error = null;
   }
 
-  const isDirty = $derived(Boolean(ipText.trim() || geoText.trim() || ports.trim() || allowPortsText.trim()));
+  const isDirty = $derived(Boolean(ipText.trim() || geoText.trim() || ports.trim() || protoNumber.trim() || allowPortsText.trim()));
 
   const built = $derived.by((): { request: AccessRuleAdd | null; problem: string | null } => {
     if (type === 'block' || type === 'allow' || type === 'egress') {
@@ -153,19 +162,26 @@
       if (parsed.invalid.length) return { request: null, problem: 'Fix or remove the codes that are not countries.' };
       return { request: { type: 'geo', codes: parsed.valid, allow: geoMode === 'allow' }, problem: null };
     }
-    const parsed = parsePortInput(ports);
     const expiry = resolveTtl(ttl, { amount: ttlAmount, unit: ttlUnit });
+    if (isPortless(proto)) {
+      const protocol = resolveProtocol(proto, protoNumber);
+      if (!protocolRules) return { request: null, problem: 'This host takes rules for TCP and UDP ports only; choose one of them.' };
+      if (protocol.error) return { request: null, problem: protocol.error };
+      if (expiry.error) return { request: null, problem: expiry.error };
+      return { request: { type: 'port', ports: [0], proto: protocol.proto, direction, action: 'allow', ttlMs: expiry.ms }, problem: null };
+    }
+    const parsed = parsePortInput(ports);
     if (parsed.error) return { request: null, problem: parsed.error };
     if (expiry.error) return { request: null, problem: expiry.error };
     return { request: { type: 'port', ports: parsed.ports, proto, direction, action, ttlMs: expiry.ms }, problem: null };
   });
 
-  const warnings = $derived(built.request ? addWarnings(built.request, context) : []);
+  const warnings = $derived(built.request ? addWarnings(built.request, { ...context, blockedCountries }) : []);
   const reviewItems = $derived.by(() => {
     const request = built.request;
     if (!request) return [];
-    if (request.type === 'geo') return request.codes;
-    if (request.type === 'port') return request.ports.map((port) => `${port}/${request.proto}`);
+    if (request.type === 'geo') return request.codes.map((code) => `${countryName(code)} (${code})`);
+    if (request.type === 'port') return request.ports.map((port) => portRuleLabel({ port, proto: request.proto }));
     return request.addresses;
   });
 
@@ -216,9 +232,9 @@
           <AllowPortsField bind:mode={allowScope} bind:text={allowPortsText} {sshPorts} supported={portsSupported} {disabled} />
         {/if}
       {:else if type === 'geo'}
-        <GeoBlockManager bind:text={geoText} mode={geoMode} blocked={geoMode === 'allow' ? allowedCountries : blockedCountries} geoEnabled={geoMode === 'allow' || (context.geoEnabled ?? true)} {disabled} />
+        <GeoBlockManager bind:text={geoText} mode={geoMode} blocked={geoMode === 'allow' ? allowedCountries : blockedCountries} geoEnabled={geoMode === 'allow' || (context.geoEnabled ?? true)} monitorOnly={context.monitorOnly} {disabled} />
       {:else}
-        <PortRuleForm bind:ports bind:proto bind:direction bind:action bind:ttl bind:ttlAmount bind:ttlUnit {disabled} />
+        <PortRuleForm bind:ports bind:proto bind:protoNumber bind:direction bind:action bind:ttl bind:ttlAmount bind:ttlUnit portless={protocolRules} {disabled} />
       {/if}
       {#if disabled}
         <Alert tone="info" compact message="Your role can view access rules but not change them." />

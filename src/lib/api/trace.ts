@@ -49,6 +49,10 @@ export interface TraceEvent {
 export interface TraceStatus {
  ingestion?:IngestionStatus;
   map_sizing?: MapSizing;
+  /** The connected agent applies full coverage. Null with the agent offline, absent on older control planes. */
+  enforcement_coverage_supported?: boolean | null;
+  /** Stored settings the agent does not apply, as the control plane words them. */
+  coverage_warnings?: string[];
  telemetry_delivery?:TelemetryDelivery;
  telemetry_send_failures?:number;
   bundle_status?: EBPFStatus["bundle_status"];

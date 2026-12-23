@@ -48,6 +48,7 @@
   import { decisionMethodSplit, httpMethodSplit } from '#lib/detection-quality.js';
   import { EMPTY_FEED_FILTER, writeFeedFilter } from '#lib/waf-live.js';
   import { appPath, appTabSearch } from '#lib/components/apps/app-page.js';
+  import { icmpTypeText } from '#lib/components/firewall/rules.js';
   import DetectionQuality, { type ReviewTarget } from '#lib/components/DetectionQuality.svelte';
   import ShareBars from '#lib/components/ShareBars.svelte';
   import { actionTone, enforcementTone, severityColor, severityTone, strengthTone, SEVERITIES } from '#lib/tone.js';
@@ -816,7 +817,7 @@
               <li>
                 <Badge tone={actionTone(ev.action)}>{ev.action ?? 'unknown'}</Badge>
                 <code>{ev.src_ip}</code>
-                <span class="entity-meta">{ev.proto ?? ''}{ev.dst_port ? `:${ev.dst_port}` : ''}{ev.reason ? ` · ${ev.reason}` : ''}</span>
+                <span class="entity-meta">{ev.proto ?? ''}{ev.icmp_type != null ? ` ${icmpTypeText(ev.proto, ev.icmp_type)}` : ''}{ev.dst_port ? `:${ev.dst_port}` : ''}{ev.reason ? ` · ${ev.reason}` : ''}</span>
                 <span class="entity-meta end"><DateTime value={ev.timestamp} seconds /></span>
               </li>
             {/each}
