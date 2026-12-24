@@ -117,8 +117,10 @@
 </ConfirmModal>
 
 <style>
-  /* A fixed measure: the switch stays where it is while the line changes length. */
-  .kill-blocking { max-width: 40rem; min-width: 0; overflow-wrap: anywhere; }
+  /* Pulled up so the label starts where the first row of the other panels does, despite the switch's own padding. */
+  .kill-blocking { margin-top: calc(var(--sp-4) * -1); min-width: 0; overflow-wrap: anywhere; }
+  /* A readable measure for the texts; the switch stays at the panel edge. */
+  .kill-blocking :global(.sw-text) { max-width: 40rem; }
   .busy { cursor: progress; }
   .kill-blocking :global(.ui-inline-error) { margin-top: var(--sp-3); }
   .muted { margin: var(--sp-2) 0 0; font-size: var(--fs-xs); line-height: 1.5; color: var(--text-muted); }

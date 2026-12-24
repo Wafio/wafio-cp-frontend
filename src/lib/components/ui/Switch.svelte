@@ -121,7 +121,7 @@
   .sw-control:disabled { cursor: not-allowed; opacity: 0.55; }
   .is-disabled label { cursor: not-allowed; color: var(--text-muted); }
   .is-locked label, .sw-control[aria-disabled='true'] { cursor: not-allowed; }
-  [aria-disabled='true'] .sw-track { opacity: 0.55; }
+  [aria-disabled='true'] :is(.sw-track, .sw-state) { opacity: 0.4; }
   @media (prefers-reduced-motion: no-preference) {
     .sw-thumb { transition: left 0.12s; }
   }

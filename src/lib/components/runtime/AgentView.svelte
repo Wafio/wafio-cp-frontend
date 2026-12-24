@@ -194,7 +194,7 @@
 
   {#if typeof status?.kill_blocking_unavailable === 'string'}
     <section class="panel" aria-labelledby="kill-blocking-title">
-      <h2 id="kill-blocking-title" class="section-title">Kill blocking</h2>
+      <h2 id="kill-blocking-title" class="section-title">Kill blocking (BPF-LSM)</h2>
       <KillBlocking {projectId} {scope} {hostLabel} {status} {canConfigure} {canManage} onchanged={onsaved} />
     </section>
   {/if}

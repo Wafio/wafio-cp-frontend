@@ -79,8 +79,8 @@ describe('Agent tab', () => {
     const html = await view({});
     const at = (title: string) => html.indexOf(`>${title}</h2>`);
     expect(at('Agent status')).toBeGreaterThan(-1);
-    expect(at('Kill blocking')).toBeGreaterThan(at('Agent status'));
-    expect(at('Capture health')).toBeGreaterThan(at('Kill blocking'));
+    expect(at('Kill blocking (BPF-LSM)')).toBeGreaterThan(at('Agent status'));
+    expect(at('Capture health')).toBeGreaterThan(at('Kill blocking (BPF-LSM)'));
     expect(html).not.toContain('<dt>Kill blocking</dt>');
   });
 });
