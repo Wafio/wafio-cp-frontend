@@ -43,7 +43,7 @@
   let busy = $state(false);
   let error = $state<string | null>(null);
   /** The open dialog. */
-  let confirm = $state.raw<{ on: false } | { on: true; blocks: string[]; kills: string[]; chains: number } | null>(null);
+  let confirm = $state.raw<{ on: false } | { on: true; blocks: string[]; kills: string[]; partial: boolean; chains: number } | null>(null);
 
   function stale(): boolean {
     return life.destroyed || scope.isStale(hostEpoch);
@@ -100,7 +100,7 @@
   <div class="confirm-body">
     {#if confirm?.on}
       {#if confirm.blocks.length}
-        <p>These Kill policies start to block:</p>
+        <p>These Kill policies start to block{confirm.partial ? '. One that matches part of a process name blocks only a process whose name equals a term:' : ':'}</p>
         <ul>{#each confirm.blocks as name, i (i)}<li>{name}</li>{/each}</ul>
       {/if}
       {#if confirm.kills.length}

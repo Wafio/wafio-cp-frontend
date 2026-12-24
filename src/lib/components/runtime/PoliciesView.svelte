@@ -3,7 +3,7 @@
   sections (?section=) under the Policies tab.
 -->
 <script lang="ts">
-  import type { DetectionRule, EnforcementPolicy } from '#lib/api.js';
+  import type { DetectionRule, EnforcementPolicy, TraceStatus } from '#lib/api.js';
   import type { HostScope } from '#lib/host-scope.svelte.js';
   import Tabs from '#lib/components/ui/Tabs.svelte';
   import { tabDomIds } from '#lib/components/ui/tabs.js';
@@ -21,6 +21,7 @@
     canManage = false,
     policiesVersion = 0,
     rulesVersion = 0,
+    status = null,
     onsection,
     oneditpolicy,
     oneditrule,
@@ -33,6 +34,7 @@
     canManage?: boolean;
     policiesVersion?: number;
     rulesVersion?: number;
+    status?: TraceStatus | null;
     onsection: (section: PolicySection) => void;
     oneditpolicy: (policy: EnforcementPolicy | null) => void;
     oneditrule: (rule: DetectionRule | null) => void;
@@ -51,7 +53,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div class="section-body" role="tabpanel" id={panelIds.panel} aria-labelledby={panelIds.tab} tabindex="0">
       {#if section === 'enforcement'}
-        <EnforcementPolicies {projectId} {scope} {canConfigure} version={policiesVersion} onedit={oneditpolicy} ontemplates={() => onsection('templates')} />
+        <EnforcementPolicies {projectId} {scope} {canConfigure} version={policiesVersion} traceStatus={status} onedit={oneditpolicy} ontemplates={() => onsection('templates')} />
       {:else if section === 'detection'}
         <DetectionRules {projectId} {scope} {canConfigure} version={rulesVersion} onedit={oneditrule} />
       {:else if section === 'correlations'}

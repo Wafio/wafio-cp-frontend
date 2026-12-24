@@ -208,13 +208,20 @@ describe('the dialog before turning on', () => {
     { id: 4, name: 'Old', action: 'kill', enabled: false },
   ];
   test('lists the enabled Kill policies that block and the ones that only kill', () => {
-    expect(killBlockingPolicies(policies, [1, 3, 4])).toEqual({ blocks: ['Certificates'], kills: ['Relative path'] });
+    expect(killBlockingPolicies(policies, [1, 3, 4])).toEqual({ blocks: ['Certificates'], kills: ['Relative path'], partial: false });
     // Omitted by the agent when it holds no candidate.
-    expect(killBlockingPolicies(policies, undefined)).toEqual({ blocks: [], kills: ['Certificates', 'Relative path'] });
+    expect(killBlockingPolicies(policies, undefined)).toEqual({ blocks: [], kills: ['Certificates', 'Relative path'], partial: false });
   });
   test('both lists are empty without an enabled Kill policy', () => {
-    expect(killBlockingPolicies([], [1])).toEqual({ blocks: [], kills: [] });
-    expect(killBlockingPolicies(policies.slice(2), [3, 4])).toEqual({ blocks: [], kills: [] });
+    expect(killBlockingPolicies([], [1])).toEqual({ blocks: [], kills: [], partial: false });
+    expect(killBlockingPolicies(policies.slice(2), [3, 4])).toEqual({ blocks: [], kills: [], partial: false });
+  });
+  test('says when one that blocks matches part of a process name', () => {
+    const netcat = { id: 1, name: 'Netcat', action: 'kill', enabled: true, match_comm: 'nc', match_comm_mode: 'word' as const };
+    expect(killBlockingPolicies([netcat], [1]).partial).toBe(true);
+    expect(killBlockingPolicies([{ ...netcat, match_comm_mode: 'exact' }], [1]).partial).toBe(false);
+    // One that only kills does not start to block.
+    expect(killBlockingPolicies([netcat], []).partial).toBe(false);
   });
   test('both directions ask once', () => {
     expect(tierFor('enable-kill-blocking')).toBe('simple');
@@ -242,23 +249,35 @@ describe('updateKillBlocking', () => {
 describe('killBlocking', () => {
   const kill = { id: 7, action: 'kill', enabled: true };
   const standardText = { label: 'Blocks, then kills', help: 'The kernel fails the matching operation before it takes effect (BPF-LSM), then the process is killed.' };
+  const fullHelp = 'The kernel fails the operations standard coverage matches, links onto a watched path and very long paths before they take effect (BPF-LSM), then the process is killed. The other calls full coverage adds, such as setresuid instead of setuid, are not blocked: the kill follows the call.';
+  const partialName = 'Blocking applies only to a process whose name equals a term. Another name the policy matches, such as nc.openbsd for the term nc, is only killed, after the operation.';
   test('a Kill policy the host compiled blocks, then kills', () => {
     expect(killBlocking(kill, blocking)).toEqual(standardText);
     expect(killBlocking({ ...kill, enforcement_coverage: 'standard' }, blocking)).toEqual(standardText);
   });
   test('with full coverage links and long paths are blocked, the other added calls are killed after they run', () => {
     const full = { ...kill, enforcement_coverage: 'full' as const };
-    const text = {
-      label: 'Blocks or kills',
-      help: 'The kernel fails the operations standard coverage matches, links onto a watched path and very long paths before they take effect (BPF-LSM), then the process is killed. The other calls full coverage adds, such as setresuid instead of setuid, are not blocked: the kill follows the call.',
-    };
+    const text = { label: 'Blocks or kills', help: fullHelp };
     expect(killBlocking(full, { ...blocking, enforcement_coverage_supported: true })).toEqual(text);
     // Offline agent: support is unknown, the stored choice counts.
     expect(killBlocking(full, { ...blocking, enforcement_coverage_supported: null })).toEqual(text);
     expect(killBlocking(full, { ...blocking, enforcement_coverage_supported: false })).toEqual(standardText);
   });
+  // The agent treats a policy with no stored mode as substring.
+  test.each(['word', 'substring', undefined] as const)('a process name matched as %p blocks only a name equal to a term', (match_comm_mode) => {
+    const policy = { ...kill, match_comm: 'nc', match_comm_mode };
+    expect(killBlocking(policy, blocking)).toEqual({ label: 'Blocks or kills', help: `${standardText.help} ${partialName}` });
+    expect(killBlocking({ ...policy, enforcement_coverage: 'full' }, blocking)).toEqual({ label: 'Blocks or kills', help: `${fullHelp} ${partialName}` });
+    expect(killBlocking({ ...policy, id: 8 }, blocking)?.label).toBe('Kills only');
+  });
+  test('an exact process name blocks, then kills, and so does a mode without a name', () => {
+    expect(killBlocking({ ...kill, match_comm: 'nc', match_comm_mode: 'exact' }, blocking)).toEqual(standardText);
+    expect(killBlocking({ ...kill, match_comm: '', match_comm_mode: 'word' }, blocking)).toEqual(standardText);
+  });
   test('a Kill policy the kernel cannot match only kills', () => {
-    expect(killBlocking({ ...kill, id: 8 }, blocking)?.label).toBe('Kills only');
+    const only = killBlocking({ ...kill, id: 8 }, blocking)!;
+    expect(only.label).toBe('Kills only');
+    expect(only.help).not.toContain('process name');
   });
   test('where the switch can turn it on, the help points to it instead of a command', () => {
     expect(killBlockingOff(host)).toEndWith('Turn it on in Runtime security, tab Agent.');
@@ -354,10 +373,36 @@ describe('the status from poll answers and stream frames', () => {
     expect(owner(nextTraceStatus(first, gone(5) as TraceStatus, true)).line).toBe('Not connected. Last known state: on, seen 5 min ago.');
   });
 
+  // The agent leaves these out while they are empty; lsm_state says the status is the agent's.
+  const listed = {
+    ...on,
+    lsm_policy_ids: [7],
+    lsm_candidate_ids: [7],
+    kprobe_probes: ['do_filp_open'],
+    protected_fork_refused: 2,
+    map_sizing: {},
+    forward_filter: 'too_large',
+    forward_filter_digest: 'ab12',
+  } as unknown as TraceStatus;
+  const omitted = ['lsm_policy_ids', 'lsm_candidate_ids', 'kprobe_probes', 'protected_fork_refused', 'map_sizing', 'forward_filter', 'forward_filter_digest'] as const;
+
+  test.each([false, true])('a status of an agent that leaves a field out has it empty (frame: %p)', (frame) => {
+    const next = nextTraceStatus(listed, { ...base, lsm_state: 'active' }, frame);
+    for (const field of omitted) expect(next[field]).toBeUndefined();
+    expect(killBlocking({ id: 7, action: 'kill', enabled: true }, next)?.label).toBe('Kills only');
+  });
+
+  test('a frame with nothing of the agent keeps them', () => {
+    const next = nextTraceStatus(listed, { agent_online: false } as TraceStatus, true);
+    for (const field of omitted) expect(next[field]).toEqual(listed[field]);
+  });
+
   test('the page takes both through nextTraceStatus', async () => {
     const page = await Bun.file(new URL('../src/routes/projects/[id]/host/trace/+page.svelte', import.meta.url)).text();
     expect(page).toContain('status = nextTraceStatus(status, res.data, false);');
     expect(page).toContain('status = nextTraceStatus(status, data.trace, true);');
+    // The policy list gets that status.
+    expect(page.slice(page.indexOf('<PoliciesView')).split('/>')[0]).toContain('{status}');
   });
 });
 

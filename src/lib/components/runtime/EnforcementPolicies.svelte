@@ -7,7 +7,7 @@
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { deletePolicy, getTraceStatus, listPolicies, updatePolicy, type EnforcementPolicy, type TraceStatus } from '#lib/api.js';
+  import { deletePolicy, listPolicies, updatePolicy, type EnforcementPolicy, type TraceStatus } from '#lib/api.js';
   import { formatNumber } from '#lib/format.js';
   import { createLifecycle, type HostScope } from '#lib/host-scope.svelte.js';
   import { enforcementTone, severityTone } from '#lib/tone.js';
@@ -26,6 +26,7 @@
     scope,
     canConfigure = false,
     version = 0,
+    traceStatus = null,
     onedit,
     ontemplates,
   }: {
@@ -34,6 +35,8 @@
     canConfigure?: boolean;
     /** Bumped by the page after the editor saved a policy. */
     version?: number;
+    /** The host's trace status, as the page keeps it: which Kill policies block (BPF-LSM). */
+    traceStatus?: TraceStatus | null;
     /** Opens the policy editor (null = new policy). */
     onedit: (policy: EnforcementPolicy | null) => void;
     ontemplates: () => void;
@@ -45,8 +48,6 @@
   const noPermission = 'Requires the member or owner role';
 
   let policies = $state.raw<EnforcementPolicy[]>([]);
-  /** The host's trace status: which Kill policies block (BPF-LSM). */
-  let traceStatus = $state.raw<TraceStatus | null>(null);
   let loading = $state(false);
   let loaded = $state(false);
   let updatedAt = $state<Date | null>(null);
@@ -76,22 +77,12 @@
     }
   }
 
-  async function loadStatus() {
-    const res = await getTraceStatus(projectId, scope.agentId, scope.hostId);
-    if (stale()) return;
-    if (res.data) traceStatus = res.data;
-  }
-
   $effect(() => {
     void version;
-    untrack(() => {
-      void load();
-      void loadStatus();
-    });
+    untrack(() => void load());
   });
 
   life.poll(() => (toggling !== null || confirmEnable ? undefined : load()), 15_000, { immediate: false });
-  life.poll(loadStatus, 60_000, { immediate: false });
 
   async function setEnabled(policy: EnforcementPolicy, enabled: boolean) {
     if (!canConfigure) return;
