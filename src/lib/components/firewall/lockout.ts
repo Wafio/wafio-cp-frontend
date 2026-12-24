@@ -33,6 +33,7 @@ import {
   isLockoutEscape,
   isExpired,
   portAlwaysAllowed,
+  portEverAllowed,
   portRuleLabel,
   protocolAllowed,
   sshAllowed,
@@ -50,6 +51,8 @@ export interface FirewallState {
   /** Absent = allow; acts only with that direction's Deny all. */
   other_protocols_ingress?: string;
   other_protocols_egress?: string;
+  /** Absent = any_process. Acts whenever the firewall is on. */
+  control_plane_egress?: string;
 }
 
 const DIRECTIONS = ['ingress', 'egress'] as const;
@@ -80,6 +83,8 @@ export interface LockoutContext {
   sshPorts?: readonly number[] | null;
   /** Agent gRPC port of the control plane; default 9090. */
   controlPlanePort?: number;
+  /** The host's agent applies control_plane_egress; unknown counts as yes, as in the control plane. */
+  controlPlaneSupported?: boolean;
   /** Rule counts for the impact summary. */
   counts?: { blocklist?: number; egress?: number; geo?: number; ports?: number };
   /** Host agent liveness; undefined when unknown. */
@@ -129,6 +134,15 @@ export function otherProtocolChanges(previous: FirewallState, next: FirewallStat
   });
 }
 
+const agentsOnly = (state: FirewallState) => state.control_plane_egress === 'agents_only';
+
+/** Confirmation line for who may reach the control plane: a changed choice, or one that starts to drop. */
+export function controlPlaneChanges(previous: FirewallState, next: FirewallState): string[] {
+  const starts = agentsOnly(next) && !enforcing(previous) && enforcing(next);
+  if (!starts && agentsOnly(previous) === agentsOnly(next)) return [];
+  return [agentsOnly(next) ? 'Control plane: any process -> WAFio agents only' : 'Control plane: WAFio agents only -> any process'];
+}
+
 /** What changes between two states, in a stable order. */
 export function firewallChanges(previous: FirewallState, next: FirewallState): FirewallChangeKind[] {
   const changes: FirewallChangeKind[] = [];
@@ -168,7 +182,7 @@ export function describeChange(kind: FirewallChangeKind): string {
 
 /** The lines of the confirmation dialog; `others` counts changed settings outside these switches. */
 export function changeLines(previous: FirewallState, next: FirewallState, others = 0): string[] {
-  const lines = [...firewallChanges(previous, next).map(describeChange), ...otherProtocolChanges(previous, next)];
+  const lines = [...firewallChanges(previous, next).map(describeChange), ...otherProtocolChanges(previous, next), ...controlPlaneChanges(previous, next)];
   if (others > 0) lines.push(`${others} other ${others === 1 ? 'setting' : 'settings'} (limits, logging, detection)`);
   return lines;
 }
@@ -195,6 +209,8 @@ export function firewallChangeTier(previous: FirewallState, next: FirewallState)
   if (stricterOthers(previous, next).length) tiers.push(tierFor('deny-all'));
   // A looser choice is confirmed too: it may replace one that someone else has just stored.
   if (DIRECTIONS.some((direction) => (previous[`other_protocols_${direction}`] ?? 'allow') !== (next[`other_protocols_${direction}`] ?? 'allow'))) tiers.push(tierFor('lower-protection'));
+  // Confirmed both ways, as for the other protocols.
+  if (agentsOnly(previous) !== agentsOnly(next)) tiers.push(tierFor('lower-protection'));
   return strictestTier(...tiers);
 }
 
@@ -272,8 +288,18 @@ function ingressDenyChecks(ctx: LockoutContext, now: number): LockoutCheck[] {
   return checks;
 }
 
+/** "Agents only" on an agent that applies it: the agents have their pass to the control plane. */
+const usesAgentsOnly = (state: FirewallState, ctx: LockoutContext) => agentsOnly(state) && ctx.controlPlaneSupported !== false;
+
+/** A rule for the control-plane port would hand the agents' pass to every program. */
+function openControlPlaneRule(ctx: LockoutContext, now: number): LockoutCheck[] {
+  const cpPort = ctx.controlPlanePort ?? DEFAULT_CONTROL_PLANE_PORT;
+  if (!portEverAllowed(ctx.portRules, cpPort, 'tcp', 'egress', now)) return [];
+  return [{ id: 'egress-control-plane', status: 'warn', title: `Outbound rule on ${cpPort}/tcp`, detail: "This rule lets every program reach the control plane, so 'WAFio agents only' has no effect.", fix: 'rules' }];
+}
+
 /** What egress Deny all needs: the control-plane port, DNS, and some outbound rule. */
-function egressDenyChecks(ctx: LockoutContext, now: number): LockoutCheck[] {
+function egressDenyChecks(next: FirewallState, ctx: LockoutContext, now: number): LockoutCheck[] {
   const checks: LockoutCheck[] = [{
     id: 'egress-exempt',
     status: 'info',
@@ -281,11 +307,15 @@ function egressDenyChecks(ctx: LockoutContext, now: number): LockoutCheck[] {
     detail: 'Replies to inbound connections (your SSH session included), the agent\'s own control-plane connection, DHCP client requests and IPv6 neighbour discovery always pass. Other outbound TCP and UDP traffic needs an egress ALLOW rule.',
   }];
   const cpPort = ctx.controlPlanePort ?? DEFAULT_CONTROL_PLANE_PORT;
-  checks.push(
-    portAlwaysAllowed(ctx.portRules, cpPort, 'tcp', 'egress', now)
-      ? { id: 'egress-control-plane', status: 'pass', title: 'Control-plane port allowed', detail: `A permanent egress ALLOW covers ${cpPort}/tcp.` }
-      : { id: 'egress-control-plane', status: 'warn', title: `No permanent egress ALLOW for ${cpPort}/tcp`, detail: 'Current agents keep their own control-plane connection open; agents with older eBPF objects refuse this policy.', fix: 'rules' },
-  );
+  if (usesAgentsOnly(next, ctx)) {
+    checks.push(...openControlPlaneRule(ctx, now));
+  } else {
+    checks.push(
+      portAlwaysAllowed(ctx.portRules, cpPort, 'tcp', 'egress', now)
+        ? { id: 'egress-control-plane', status: 'pass', title: 'Control-plane port allowed', detail: `A permanent egress ALLOW covers ${cpPort}/tcp.` }
+        : { id: 'egress-control-plane', status: 'warn', title: `No permanent egress ALLOW for ${cpPort}/tcp`, detail: 'Current agents keep their own control-plane connection open; agents with older eBPF objects refuse this policy.', fix: 'rules' },
+    );
+  }
   checks.push(
     portAlwaysAllowed(ctx.portRules, 53, 'udp', 'egress', now)
       ? { id: 'egress-dns', status: 'pass', title: 'DNS stays reachable', detail: 'A permanent egress ALLOW covers 53/udp.' }
@@ -356,8 +386,10 @@ function enforceChecks(ctx: LockoutContext): LockoutCheck[] {
 export function lockoutChecks(previous: FirewallState, next: FirewallState, ctx: LockoutContext = {}): LockoutCheck[] {
   const changes = firewallChanges(previous, next);
   const stricter = stricterOthers(previous, next);
-  if (!changes.length && !stricter.length) return [];
   const now = ctx.now ?? Date.now();
+  // Choosing "agents only" under a Deny all that is already saved has a check of its own.
+  const chosen = egressDeny(next) && usesAgentsOnly(next, ctx) && !agentsOnly(previous) ? openControlPlaneRule(ctx, now) : [];
+  if (!changes.length && !stricter.length) return chosen;
   const checks: LockoutCheck[] = agentChecks(ctx.agentOnline);
   const has = (kind: FirewallChangeKind) => changes.includes(kind);
   const activates = has('enforce') || has('enable') || has('port-policy-on');
@@ -374,7 +406,9 @@ export function lockoutChecks(previous: FirewallState, next: FirewallState, ctx:
       checks.push(conntrackCheck(next, 'Egress deny all'));
       conntrackChecked = true;
     }
-    checks.push(...egressDenyChecks(ctx, now));
+    checks.push(...egressDenyChecks(next, ctx, now));
+  } else {
+    checks.push(...chosen);
   }
 
   const restricted = DIRECTIONS.filter((direction) => otherInForce(next, direction) !== 'allow' && (stricter.includes(direction) || activates));
@@ -429,7 +463,7 @@ export function hasBlockingFailure(checks: readonly LockoutCheck[]): boolean {
 /** Firewall state from a config/port-policy pair (either may be missing). */
 export function firewallState(
   global: { enabled?: boolean; monitor_only?: boolean; enable_conntrack?: boolean } | null | undefined,
-  portPolicy: { enabled?: boolean; default_ingress?: string; default_egress?: string; other_protocols_ingress?: string; other_protocols_egress?: string } | null | undefined,
+  portPolicy: { enabled?: boolean; default_ingress?: string; default_egress?: string; other_protocols_ingress?: string; other_protocols_egress?: string; control_plane_egress?: string } | null | undefined,
 ): FirewallState {
   return {
     enabled: global?.enabled ?? false,
@@ -440,5 +474,6 @@ export function firewallState(
     default_egress: portPolicy?.default_egress ?? 'allow',
     other_protocols_ingress: portPolicy?.other_protocols_ingress,
     other_protocols_egress: portPolicy?.other_protocols_egress,
+    control_plane_egress: portPolicy?.control_plane_egress,
   };
 }

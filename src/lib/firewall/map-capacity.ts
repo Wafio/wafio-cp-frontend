@@ -10,6 +10,7 @@ export const FULL_WINDOW_MS = 10 * 60 * 1000;
 // `bytes`: max_entries of the ring is a size in bytes, not a count of entries.
 const MAPS: Record<string, { label: string; bytes?: boolean }> = {
   wafio_conntrack: { label: 'Connection tracking' },
+  wafio_conntrack_in: { label: 'Inbound non-TCP tracking' },
   wafio_syn_state: { label: 'SYN flood sources' },
   wafio_rate_state: { label: 'Rate limit sources' },
   wafio_portscan: { label: 'Port scan sources' },
