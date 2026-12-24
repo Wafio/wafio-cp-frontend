@@ -173,7 +173,7 @@ describe('who may reach the control plane', () => {
     expect(html).toContain('Who may reach the control plane');
     expect(radio(html, 'any_process')).toContain('checked');
     expect(radio(html, 'agents_only')).not.toContain('disabled');
-    expect(html).not.toContain('macvlan containers');
+    expect(html).not.toContain('macvlan');
     const agents = await manager({ ...denyEgress, control_plane_egress: 'agents_only' }, true);
     expect(agents).toContain('are checked by their numeric user, so root in one of them can connect.');
     expect(agents).toContain('needs an outbound ALLOW rule for 9090/tcp');
