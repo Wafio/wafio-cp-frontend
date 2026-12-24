@@ -605,6 +605,10 @@
     gap: var(--sp-2) var(--sp-3);
     min-width: 0;
   }
+  /* "Agent offline · last seen …" is wider than a phone. */
+  .host-id :global(.ui-status) {
+    white-space: normal;
+  }
   .host-name {
     margin: 0;
     font-size: var(--fs-md);
