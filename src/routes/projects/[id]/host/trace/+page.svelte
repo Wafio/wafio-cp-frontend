@@ -526,6 +526,7 @@
                   {canManage}
                   {policiesVersion}
                   {rulesVersion}
+                  {status}
                   onsection={(section: PolicySection) => void patchUrl({ section }, false)}
                   oneditpolicy={(policy) => (policyEditor = { policy, prefill: null })}
                   oneditrule={(rule) => openRuleEditor({ rule })}
