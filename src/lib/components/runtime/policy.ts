@@ -321,6 +321,18 @@ export function killBlocking(
   };
 }
 
+/** Enabled Kill policies by name, when Kill blocking is turned on: those the kernel tables can hold, and the rest. */
+export function killBlockingPolicies(
+  policies: ReadonlyArray<Pick<EnforcementPolicy, 'id' | 'name' | 'action' | 'enabled'>>,
+  candidateIds: readonly number[] = [],
+): { blocks: string[]; kills: string[] } {
+  const kill = policies.filter((p) => p.enabled && isEnforcingAction(p.action));
+  return {
+    blocks: kill.filter((p) => candidateIds.includes(p.id)).map((p) => p.name),
+    kills: kill.filter((p) => !candidateIds.includes(p.id)).map((p) => p.name),
+  };
+}
+
 /** Human summary of a policy's match criteria. */
 export function policyMatchSummary(policy: Pick<EnforcementPolicy, 'event_types' | 'match_comm' | 'match_comm_mode' | 'match_filename' | 'match_uid' | 'match_dest_port' | 'match_dest_ip'>): string[] {
   const out: string[] = [];

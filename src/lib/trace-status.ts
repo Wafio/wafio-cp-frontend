@@ -2,7 +2,7 @@
 // kill-candidate priority ring, as GET /host/trace/status
 // passes them through from the host agent. Older agents omit them.
 import type { TraceStatus } from './api';
-import { formatNumber } from './format';
+import { formatNumber, formatRelative } from './format';
 
 export type PriorityRingState = 'not-reported' | 'inactive' | 'active';
 
@@ -39,57 +39,133 @@ export function lsmBlocking(s: TraceStatus | null | undefined): boolean {
   return s?.lsm_state === 'active' || s?.lsm_state === 'unverified';
 }
 
-/** Kill blocking on this host; "Not reported" for agents without the field. */
-export function lsmSummary(s: TraceStatus | null | undefined): string {
-  if (!s || typeof s.lsm_state !== 'string') return 'Not reported';
-  switch (s.lsm_state) {
-    case 'active':
-    case 'unverified': {
-      const n = s.lsm_policies ?? 0;
-      // Kill chains block their own last steps; Correlation kills counts those.
-      const base =
-        n > 0
-          ? `On · ${formatNumber(n)} Kill ${n === 1 ? 'policy blocks' : 'policies block'} before the kill · ${formatNumber(s.lsm_denied ?? 0)} operations blocked`
-          : count(s.correlation_rules) > 0
-            ? 'On · only kill chains use it'
-            : 'On · no Kill policy or kill chain uses it';
-      const state = s.lsm_state === 'unverified' ? `${base} (the kernel's LSM list could not be read)` : base;
-      const unsure = count(s.lsm_unsure);
-      return unsure > 0 ? `${state} · ${formatNumber(unsure)} could not be checked` : state;
-    }
-    case 'off':
-      return 'Off on this host: Kill only kills (turn on with wafio-host-agent lsm enable)';
-    case 'kernel_lacks_bpf':
-      return 'Not supported by the running kernel: Kill only kills (wafio-host-agent lsm enable, then reboot)';
-    case 'missing_object':
-      return 'Unavailable: wafio_lsm.o is missing next to the trace object, Kill only kills';
-    case 'failed':
-      return 'Unavailable: BPF-LSM did not load (see the agent log), Kill only kills';
-    case '':
-      return 'Tracing stopped';
-    default:
-      return s.lsm_state;
-  }
+/** The Kill blocking switch: what it shows, whether a click may change it, and its two texts. */
+export interface KillBlockingView {
+  checked: boolean;
+  /** A click would change nothing on the host, or the role does not allow it. The line or the help says which. */
+  locked: boolean;
+  line: string;
+  /** Text under the line, with `code` between backticks. */
+  help: string;
 }
 
-/** What "could not be checked" in lsmSummary means; null when it says no such thing. */
+type Unavailable = Exclude<NonNullable<TraceStatus['kill_blocking_unavailable']>, '' | 'not_connected'>;
+
+const UNAVAILABLE: Record<Unavailable, [line: string, help: string]> = {
+  agent_too_old: [
+    "This host's agent is too old to be switched from here.",
+    'Update the host agent. Until then use `wafio-host-agent lsm enable` or `lsm disable` on the server.',
+  ],
+  tracing_stopped: ['Not available while runtime tracing is stopped.', 'No Kill policy acts without tracing. Agent status above says how to start it.'],
+  kernel_unsupported: [
+    "Not available: this server's kernel has no BPF-LSM.",
+    'The kernel was built without it or is too old. Kill policies still kill. Blocking needs another kernel.',
+  ],
+  kernel_lacks_bpf: [
+    'Not available yet: this server did not start with BPF-LSM.',
+    'The kernel has it, but it is not in the list used at boot. Run `wafio-host-agent lsm enable` as root on the server, then reboot once.',
+  ],
+  host_off: [
+    'Turned off on the server: it cannot be turned on from here.',
+    '`WAFIO_LSM_DENY=0` is set in `/etc/wafio/host-agent.env`. To allow it here, delete that line and restart the agent. If `lsm disable` was used, the next reboot also takes BPF-LSM out of the kernel; this page then shows the command.',
+  ],
+};
+
+const ONLY_OWNER = 'Only a project owner can turn this on. A member can turn it off.';
+
+/** The switch of the Agent tab; null when the control plane does not say. Turning on needs the owner (canManage). */
+export function killBlockingView(s: TraceStatus | null | undefined, canConfigure: boolean, canManage: boolean): KillBlockingView | null {
+  if (typeof s?.kill_blocking_unavailable !== 'string') return null;
+  const view = switchState(s, s.kill_blocking_unavailable, canManage);
+  if (!canConfigure) return { ...view, locked: true, help: 'Requires the member or owner role.' };
+  // Only where the role alone locks it: elsewhere the help of the state says why.
+  if (!canManage && !view.checked && s.kill_blocking_unavailable === '') return { ...view, locked: true, help: ONLY_OWNER };
+  return view;
+}
+
+function switchState(s: TraceStatus, reason: NonNullable<TraceStatus['kill_blocking_unavailable']>, canManage: boolean): KillBlockingView {
+  const choice = s.kill_blocking ?? null;
+  // What the host's own report asks for, also when the kernel part did not start.
+  const hostOn = lsmBlocking(s) || s.lsm_state === 'failed' || s.lsm_state === 'missing_object';
+  const checked = choice ?? hostOn;
+
+  if (reason === 'not_connected') {
+    const seen = s.agent_last_seen ? `, seen ${formatRelative(s.agent_last_seen)}` : '';
+    const line = s.never_reported
+      ? 'Not connected. The agent has not reported yet.'
+      : `Not connected. Last known state: ${choice || hostOn ? 'on' : 'off'}${seen}.`;
+    if (checked) return { checked, locked: false, line, help: 'You can turn it off now. The agent applies it when it connects again.' };
+    const later = canManage ? 'You can turn it on when the host is connected again.' : ONLY_OWNER;
+    // Off here while the host last reported on: the choice has not reached it.
+    return { checked, locked: true, line, help: hostOn ? `The agent turns blocking off when it connects again. ${later}` : later };
+  }
+
+  if (reason) {
+    let [line, help] = UNAVAILABLE[reason] ?? [reason, ''];
+    if (reason === 'kernel_lacks_bpf') {
+      if (choice !== false) help += ' Blocking is on after the reboot, and you can turn it off here.';
+      else help += canManage ? ' After the reboot, turn it on here.' : ' After the reboot, a project owner can turn it on here.';
+    }
+    // An agent that is too old never gets the choice: while its host blocks, the switch shows the host.
+    const tooOldAndOn = reason === 'agent_too_old' && hostOn;
+    if (choice && !tooOldAndOn) return { checked: true, locked: false, line: `On here, but not working. ${line}`, help };
+    return { checked: tooOldAndOn, locked: true, line, help };
+  }
+
+  const view = (line: string, help: string) => ({ checked, locked: false, line, help });
+  const wait = 'This takes a few seconds. If it does not end, look at Configuration delivery under Capture health.';
+  if (choice === true && !hostOn) return view('Turning on: waiting for the agent.', wait);
+  if (choice === false && hostOn) return view('Turning off: waiting for the agent. Policies may still block.', wait);
+  if (!checked) return view('Off: Kill policies only kill, after the operation has run.', 'Turning it on needs no restart. You see first which policies start to block.');
+  if (s.lsm_state === 'failed') {
+    const retry = canManage ? 'To try again, turn this off and on.' : 'To try again, a project owner turns this off and on.';
+    return view('On, but not working: the kernel part did not load. Kill policies only kill.', `The agent log has the reason: \`journalctl -u wafio-host-agent\`. ${retry}`);
+  }
+  if (s.lsm_state === 'missing_object') {
+    return view('On, but not working: wafio_lsm.o is missing on the server. Kill policies only kill.', 'Install the host agent again from its bundle, which holds this file.');
+  }
+  if (s.lsm_state === 'unverified') {
+    return view(blockingLine(s), "WAFio could not read the kernel's list of security modules, so it cannot confirm that the kernel applies the blocking.");
+  }
+  return view(
+    blockingLine(s),
+    choice === null
+      ? 'Set on the server with `WAFIO_LSM_DENY=1`. Turning it off here wins over that setting.'
+      : 'The Policies tab shows what each Kill policy does on this host.',
+  );
+}
+
+function blockingLine(s: TraceStatus): string {
+  const n = count(s.lsm_policies);
+  // Kill chains block their own last steps; Correlation kills counts those.
+  if (n === 0) return count(s.correlation_rules) > 0 ? 'On: only kill chains use it.' : 'On: no Kill policy or kill chain uses it yet.';
+  const denied = count(s.lsm_denied);
+  return `On: ${formatNumber(n)} Kill ${n === 1 ? 'policy blocks' : 'policies block'} before the kill, ${formatNumber(denied)} ${denied === 1 ? 'operation' : 'operations'} blocked.`;
+}
+
+/** Operations the kernel could not check, so did not block; null when there are none or the host does not block. */
 export function lsmUnsureHelp(s: TraceStatus | null | undefined): string | null {
-  return lsmBlocking(s) && count(s?.lsm_unsure) > 0
-    ? 'Could not be checked: the kernel could not test a condition, such as a path more than 32 directories deep, and did not block. The operation ran, and the kill follows it where the policy matches.'
-    : null;
+  const n = count(s?.lsm_unsure);
+  if (!lsmBlocking(s) || n === 0) return null;
+  const what = n === 1 ? 'operation could not be checked and was' : 'operations could not be checked and were';
+  return `${formatNumber(n)} ${what} not blocked: the kernel could not test a condition, such as a path more than 32 directories deep. The kill still follows where the policy matches.`;
 }
 
 /** Why a Kill policy does not block on this host; null while it blocks, the trace is stopped or the agent does not say. */
 export function killBlockingOff(s: TraceStatus | null | undefined): string | null {
   if (!s?.running) return null;
+  const kills = 'so the process is killed but the operation is not blocked.';
   switch (s.lsm_state) {
     case 'off':
-      return 'Kill blocking is off on this host, so the process is killed but the operation is not blocked. wafio-host-agent lsm enable turns it on.';
+      // The switch can turn it on only where nothing stands in the way and it is not on there already.
+      return `Kill blocking is off on this host, ${kills} ${s.kill_blocking_unavailable === '' && !s.kill_blocking ? 'Turn it on in' : 'See'} Runtime security, tab Agent.`;
     case 'kernel_lacks_bpf':
-      return 'The running kernel lacks BPF-LSM, so the process is killed but the operation is not blocked. wafio-host-agent lsm enable and a reboot turn Kill blocking on.';
+      return `This server did not start with BPF-LSM, ${kills} Run wafio-host-agent lsm enable as root on the server and reboot${s.kill_blocking === false ? ', then turn Kill blocking on in Runtime security, tab Agent' : ' to turn Kill blocking on'}.`;
+    case 'kernel_unsupported':
+      return `This server's kernel has no BPF-LSM, ${kills}`;
     case 'missing_object':
     case 'failed':
-      return 'Kill blocking did not start on this host (see the agent log), so the process is killed but the operation is not blocked.';
+      return `Kill blocking did not start on this host (see the agent log), ${kills}`;
     default:
       return null;
   }

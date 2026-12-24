@@ -105,10 +105,19 @@ export interface TraceStatus {
   /** Forked children of protected processes the kernel did not insert since load; omitted when 0. */
   protected_fork_refused?: number;
   /**
-   * Kill blocking (BPF-LSM): active | unverified (kernel LSM list unreadable) | off (switched off on the host) |
-   * kernel_lacks_bpf | missing_object | failed | "" (tracing stopped). Absent on older agents.
+   * Kill blocking (BPF-LSM): active | unverified (kernel LSM list unreadable) | off (not switched on) |
+   * kernel_lacks_bpf (not in the boot list) | kernel_unsupported (no BPF-LSM) | missing_object | failed |
+   * "" (tracing stopped). Absent on older agents.
    */
-  lsm_state?: 'active' | 'unverified' | 'off' | 'kernel_lacks_bpf' | 'missing_object' | 'failed' | '' | (string & {});
+  lsm_state?: 'active' | 'unverified' | 'off' | 'kernel_lacks_bpf' | 'kernel_unsupported' | 'missing_object' | 'failed' | '' | (string & {});
+  /** The dashboard's choice for Kill blocking; null = nobody chose, the host's own setting holds. */
+  kill_blocking?: boolean | null;
+  /** Why Kill blocking cannot be turned on; "" = it can. Added by the control plane. */
+  kill_blocking_unavailable?: '' | 'not_connected' | 'agent_too_old' | 'tracing_stopped' | 'kernel_unsupported' | 'kernel_lacks_bpf' | 'host_off';
+  /** Enabled Kill policies the kernel tables can hold, also while blocking is off. */
+  lsm_candidate_ids?: number[];
+  /** Set while the agent has not reported runtime tracing. */
+  never_reported?: boolean;
   /** Kill policies that block on this host, and their ids. */
   lsm_policies?: number;
   lsm_policy_ids?: number[];
@@ -176,6 +185,14 @@ export async function updateTraceConfig(projectId: string, config: Partial<Trace
   return api<TraceConfig>(`/api/projects/${projectId}/host/trace/config${aq(agentId, hostId)}`, {
     method: 'PUT',
     body: JSON.stringify(config),
+  });
+}
+
+/** Turns Kill blocking of a host on (owner) or off (member). 409 KILL_BLOCKING_UNAVAILABLE: the host cannot be switched on. */
+export async function updateKillBlocking(projectId: string, on: boolean, agentId?: string, hostId?: string) {
+  return api<{ kill_blocking: boolean }>(`/api/projects/${projectId}/host/trace/kill-blocking${aq(agentId, hostId)}`, {
+    method: 'PUT',
+    body: JSON.stringify({ kill_blocking: on }),
   });
 }
 

@@ -346,7 +346,7 @@
   );
 
   const agentOnline = $derived(status?.agent_online === true);
-  const neverReported = $derived(Boolean((status as (TraceStatus & { never_reported?: boolean }) | null)?.never_reported));
+  const neverReported = $derived(Boolean(status?.never_reported));
   const lossNotice = $derived(traceLossNotice(status));
   const hostLabel = $derived(hostName || (scope.hostId ? `Host ${scope.hostId.slice(0, 8)}` : ''));
   const streamText = $derived.by(() => {
@@ -532,7 +532,7 @@
                   onpoliciesimported={() => (policiesVersion += 1)}
                 />
               {:else if url.tab === 'agent'}
-                <AgentView {projectId} {scope} {hostLabel} {status} {stats} {eventTypes} {canConfigure} onsaved={() => void loadStatus()} />
+                <AgentView {projectId} {scope} {hostLabel} {status} {stats} {eventTypes} {canConfigure} {canManage} onsaved={() => loadStatus()} />
               {/if}
         </div>
       {/key}
