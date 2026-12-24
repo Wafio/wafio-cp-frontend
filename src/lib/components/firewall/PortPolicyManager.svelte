@@ -11,7 +11,7 @@
   import Switch from '#lib/components/ui/Switch.svelte';
   import ChoiceGroup from '#lib/components/waf-policy/ChoiceGroup.svelte';
   import type { EBPFPortPolicy, EBPFPortPolicyConfig } from '#lib/api.js';
-  import { egressAllows, guardedSSHPorts, permanentIngressAllows, portRuleLabel, sshAllowed } from './rules';
+  import { DEFAULT_CONTROL_PLANE_PORT, egressAllows, guardedSSHPorts, permanentIngressAllows, portRuleLabel, sshAllowed } from './rules';
   import { applyDefaultPick, CONTROL_PLANE_EGRESS, OTHER_PROTOCOLS } from './settings';
 
   let {
@@ -19,6 +19,7 @@
     saved = null,
     otherSupported = undefined,
     controlPlaneSupported = undefined,
+    controlPlanePort = DEFAULT_CONTROL_PLANE_PORT,
     conntrack,
     portRules = [],
     sshPorts = null,
@@ -32,6 +33,8 @@
     otherSupported?: boolean;
     /** `control_plane_egress_supported`, likewise. */
     controlPlaneSupported?: boolean;
+    /** Agent gRPC port of the control plane. */
+    controlPlanePort?: number;
     /** Connection tracking in the same draft. */
     conntrack: boolean;
     portRules?: readonly EBPFPortPolicy[];
@@ -132,7 +135,7 @@
       hint={!controlPlaneSupported
         ? "This host's agent does not apply this choice: every program can reach the control plane. Update the host agent."
         : value.control_plane_egress === 'agents_only'
-          ? 'Containers with a network of their own are not checked. A WAF agent that runs under another user than its service, for example in a container on the host network, needs an outbound ALLOW rule for the control plane.'
+          ? `Containers with a network of their own are not checked. Containers on the bridge of the protected interface or with a macvlan of it are checked by their numeric user, so root in one of them can connect. A WAF agent that runs under another user than its service, for example in a container on the host network, needs an outbound ALLOW rule for ${controlPlanePort}/tcp, which lets every other program through as well.`
           : undefined}
       value={value.control_plane_egress ?? 'any_process'}
       onchange={(picked) => (value.control_plane_egress = picked)}

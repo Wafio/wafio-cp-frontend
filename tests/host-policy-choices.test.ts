@@ -5,12 +5,12 @@ import './support/ssr';
 import { describe, expect, test } from 'bun:test';
 import { renderComponent } from './support/ssr';
 import { applyDefaultPick, countChanges, normalizePortPolicy, otherProtocolsAfterDefault, portPolicyBody, settingsReview, shownProtocolSupport, type SettingsDraft } from '../src/lib/components/firewall/settings';
-import { controlPlaneChanges, firewallState, otherProtocolChanges } from '../src/lib/components/firewall/lockout';
+import { controlPlaneChanges, firewallState, lockoutChecks, otherProtocolChanges, type LockoutContext } from '../src/lib/components/firewall/lockout';
 import { buildAccessRules, describeAdd, icmpTypeText, portRuleLabel, protocolOptions, resolveProtocol } from '../src/lib/components/firewall/rules';
 import { accessRuleToApply, describeRemove, removeRuleToApply } from '../src/lib/host-fleet';
 import { defaultPolicyDraft, draftFromPolicy, expectsNormalWorkAlerts, policySaveBody, policyToggleBody, showsCoverage } from '../src/lib/components/runtime/policy';
 import { POLICY_TEMPLATES, templateToPolicyBody } from '../src/lib/policyTemplates';
-import type { EBPFPortPolicyConfig, EnforcementPolicy } from '../src/lib/api';
+import type { EBPFPortPolicy, EBPFPortPolicyConfig, EnforcementPolicy } from '../src/lib/api';
 
 Bun.plugin({
   name: 'app-environment-stub',
@@ -119,6 +119,51 @@ describe('who may reach the control plane', () => {
     expect(controlPlaneChanges(watching, { ...watching, monitor_only: false })).toEqual(['Control plane: any process -> WAFio agents only']);
   });
 
+  const global = { enabled: true, monitor_only: false, enable_conntrack: true };
+  const warned = (previous: EBPFPortPolicyConfig, next: EBPFPortPolicyConfig, ctx: LockoutContext) => {
+    const check = lockoutChecks(firewallState(global, previous), firewallState(global, next), ctx).find((c) => c.id === 'egress-control-plane' && c.status === 'warn');
+    return !check ? '' : check.detail?.startsWith('This rule lets every program') ? 'open' : 'missing';
+  };
+  const rule = (action: string, proto: string, direction: string, extra: Partial<EBPFPortPolicy> = {}): EBPFPortPolicy => ({ port: 9090, proto, direction, action, ...extra });
+
+  test('the control-plane warning under egress deny all, the same table as in the control plane', () => {
+    const allow = rule('allow', 'tcp', 'egress');
+    const temporary = { ttl_ms: 60_000 };
+    const cases: [string, string | undefined, boolean, 'allow' | 'deny', EBPFPortPolicy[], string][] = [
+      ['any process, no rule', 'any_process', false, 'deny', [], 'missing'],
+      ['any process, rule', 'any_process', false, 'deny', [allow], ''],
+      ['no stored choice, no rule', undefined, false, 'deny', [], 'missing'],
+      ['agents only, no rule', 'agents_only', false, 'deny', [], ''],
+      ['agents only, rule', 'agents_only', false, 'deny', [allow], 'open'],
+      ['any protocol, both directions', 'agents_only', false, 'deny', [rule('allow', 'any', 'both')], 'open'],
+      ['log rule', 'agents_only', false, 'deny', [rule('log', 'tcp', 'egress')], 'open'],
+      ['temporary rule', 'agents_only', false, 'deny', [rule('allow', 'tcp', 'egress', temporary)], 'open'],
+      ['rule behind a temporary drop', 'agents_only', false, 'deny', [rule('drop', 'tcp', 'egress', temporary), rule('allow', 'any', 'egress')], 'open'],
+      ['rule behind a drop', 'agents_only', false, 'deny', [rule('drop', 'tcp', 'egress'), rule('allow', 'any', 'egress')], ''],
+      ['expired rule', 'agents_only', false, 'deny', [rule('allow', 'tcp', 'egress', { expires_at: '2020-01-01T00:00:00Z' })], ''],
+      ['udp rule', 'agents_only', false, 'deny', [rule('allow', 'udp', 'egress')], ''],
+      ['ingress rule', 'agents_only', false, 'deny', [rule('allow', 'tcp', 'ingress')], ''],
+      ['rule for another port', 'agents_only', false, 'deny', [{ ...allow, port: 443 }], ''],
+      ['default allow', 'agents_only', false, 'allow', [allow], ''],
+      ['older agent, no rule', 'agents_only', true, 'deny', [], 'missing'],
+      ['older agent, rule', 'agents_only', true, 'deny', [allow], ''],
+    ];
+    for (const [name, control_plane_egress, oldAgent, default_egress, portRules, want] of cases) {
+      const got = warned(allowEgress, { ...allowEgress, default_egress, control_plane_egress: control_plane_egress as never }, { portRules, controlPlaneSupported: !oldAgent });
+      expect({ name, got }).toEqual({ name, got: want });
+    }
+  });
+
+  test('choosing agents only under a saved deny all warns about a rule that overrides it', () => {
+    const agents: EBPFPortPolicyConfig = { ...denyEgress, control_plane_egress: 'agents_only' };
+    const portRules = [rule('allow', 'tcp', 'egress')];
+    expect(warned(denyEgress, agents, { portRules })).toBe('open');
+    expect(warned(denyEgress, agents, { portRules: [] })).toBe('');
+    expect(warned(denyEgress, agents, { portRules, controlPlaneSupported: false })).toBe('');
+    expect(warned(denyEgress, agents, { portRules, controlPlanePort: 19090 })).toBe('');
+    expect(warned(denyEgress, agents, { portRules: [rule('allow', 'tcp', 'egress', { port: 19090 })], controlPlanePort: 19090 })).toBe('open');
+  });
+
   const manager = (value: EBPFPortPolicyConfig, controlPlaneSupported: boolean | undefined) =>
     renderComponent(PortPolicyManager, { value, conntrack: true, controlPlaneSupported, onaddrule: () => {} } as never);
   const radio = (html: string, value: string) => html.match(new RegExp(`<input[^>]*value="${value}"[^>]*>`))?.[0] ?? '';
@@ -128,8 +173,10 @@ describe('who may reach the control plane', () => {
     expect(html).toContain('Who may reach the control plane');
     expect(radio(html, 'any_process')).toContain('checked');
     expect(radio(html, 'agents_only')).not.toContain('disabled');
-    expect(html).not.toContain('Containers with a network of their own');
-    expect(await manager({ ...denyEgress, control_plane_egress: 'agents_only' }, true)).toContain('Containers with a network of their own are not checked.');
+    expect(html).not.toContain('macvlan containers');
+    const agents = await manager({ ...denyEgress, control_plane_egress: 'agents_only' }, true);
+    expect(agents).toContain('are checked by their numeric user, so root in one of them can connect.');
+    expect(agents).toContain('needs an outbound ALLOW rule for 9090/tcp');
     expect(await manager(allowEgress, true)).not.toContain('Who may reach the control plane');
     expect(await manager(denyEgress, undefined)).not.toContain('Who may reach the control plane');
   });

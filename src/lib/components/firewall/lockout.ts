@@ -33,6 +33,7 @@ import {
   isLockoutEscape,
   isExpired,
   portAlwaysAllowed,
+  portEverAllowed,
   portRuleLabel,
   protocolAllowed,
   sshAllowed,
@@ -82,6 +83,8 @@ export interface LockoutContext {
   sshPorts?: readonly number[] | null;
   /** Agent gRPC port of the control plane; default 9090. */
   controlPlanePort?: number;
+  /** The host's agent applies control_plane_egress; unknown counts as yes, as in the control plane. */
+  controlPlaneSupported?: boolean;
   /** Rule counts for the impact summary. */
   counts?: { blocklist?: number; egress?: number; geo?: number; ports?: number };
   /** Host agent liveness; undefined when unknown. */
@@ -285,8 +288,18 @@ function ingressDenyChecks(ctx: LockoutContext, now: number): LockoutCheck[] {
   return checks;
 }
 
+/** "Agents only" on an agent that applies it: the agents have their pass to the control plane. */
+const usesAgentsOnly = (state: FirewallState, ctx: LockoutContext) => agentsOnly(state) && ctx.controlPlaneSupported !== false;
+
+/** A rule for the control-plane port would hand the agents' pass to every program. */
+function openControlPlaneRule(ctx: LockoutContext, now: number): LockoutCheck[] {
+  const cpPort = ctx.controlPlanePort ?? DEFAULT_CONTROL_PLANE_PORT;
+  if (!portEverAllowed(ctx.portRules, cpPort, 'tcp', 'egress', now)) return [];
+  return [{ id: 'egress-control-plane', status: 'warn', title: `Outbound rule on ${cpPort}/tcp`, detail: "This rule lets every program reach the control plane, so 'WAFio agents only' has no effect.", fix: 'rules' }];
+}
+
 /** What egress Deny all needs: the control-plane port, DNS, and some outbound rule. */
-function egressDenyChecks(ctx: LockoutContext, now: number): LockoutCheck[] {
+function egressDenyChecks(next: FirewallState, ctx: LockoutContext, now: number): LockoutCheck[] {
   const checks: LockoutCheck[] = [{
     id: 'egress-exempt',
     status: 'info',
@@ -294,11 +307,15 @@ function egressDenyChecks(ctx: LockoutContext, now: number): LockoutCheck[] {
     detail: 'Replies to inbound connections (your SSH session included), the agent\'s own control-plane connection, DHCP client requests and IPv6 neighbour discovery always pass. Other outbound TCP and UDP traffic needs an egress ALLOW rule.',
   }];
   const cpPort = ctx.controlPlanePort ?? DEFAULT_CONTROL_PLANE_PORT;
-  checks.push(
-    portAlwaysAllowed(ctx.portRules, cpPort, 'tcp', 'egress', now)
-      ? { id: 'egress-control-plane', status: 'pass', title: 'Control-plane port allowed', detail: `A permanent egress ALLOW covers ${cpPort}/tcp.` }
-      : { id: 'egress-control-plane', status: 'warn', title: `No permanent egress ALLOW for ${cpPort}/tcp`, detail: 'Current agents keep their own control-plane connection open; agents with older eBPF objects refuse this policy.', fix: 'rules' },
-  );
+  if (usesAgentsOnly(next, ctx)) {
+    checks.push(...openControlPlaneRule(ctx, now));
+  } else {
+    checks.push(
+      portAlwaysAllowed(ctx.portRules, cpPort, 'tcp', 'egress', now)
+        ? { id: 'egress-control-plane', status: 'pass', title: 'Control-plane port allowed', detail: `A permanent egress ALLOW covers ${cpPort}/tcp.` }
+        : { id: 'egress-control-plane', status: 'warn', title: `No permanent egress ALLOW for ${cpPort}/tcp`, detail: 'Current agents keep their own control-plane connection open; agents with older eBPF objects refuse this policy.', fix: 'rules' },
+    );
+  }
   checks.push(
     portAlwaysAllowed(ctx.portRules, 53, 'udp', 'egress', now)
       ? { id: 'egress-dns', status: 'pass', title: 'DNS stays reachable', detail: 'A permanent egress ALLOW covers 53/udp.' }
@@ -369,8 +386,10 @@ function enforceChecks(ctx: LockoutContext): LockoutCheck[] {
 export function lockoutChecks(previous: FirewallState, next: FirewallState, ctx: LockoutContext = {}): LockoutCheck[] {
   const changes = firewallChanges(previous, next);
   const stricter = stricterOthers(previous, next);
-  if (!changes.length && !stricter.length) return [];
   const now = ctx.now ?? Date.now();
+  // Choosing "agents only" under a Deny all that is already saved has a check of its own.
+  const chosen = egressDeny(next) && usesAgentsOnly(next, ctx) && !agentsOnly(previous) ? openControlPlaneRule(ctx, now) : [];
+  if (!changes.length && !stricter.length) return chosen;
   const checks: LockoutCheck[] = agentChecks(ctx.agentOnline);
   const has = (kind: FirewallChangeKind) => changes.includes(kind);
   const activates = has('enforce') || has('enable') || has('port-policy-on');
@@ -387,7 +406,9 @@ export function lockoutChecks(previous: FirewallState, next: FirewallState, ctx:
       checks.push(conntrackCheck(next, 'Egress deny all'));
       conntrackChecked = true;
     }
-    checks.push(...egressDenyChecks(ctx, now));
+    checks.push(...egressDenyChecks(next, ctx, now));
+  } else {
+    checks.push(...chosen);
   }
 
   const restricted = DIRECTIONS.filter((direction) => otherInForce(next, direction) !== 'allow' && (stricter.includes(direction) || activates));

@@ -271,6 +271,29 @@ function effectiveRules(rules: readonly EBPFPortPolicy[] | null | undefined, now
   return out;
 }
 
+/** The slots the dataplane tries for a port, in order. */
+function lookupOrder(port: number, proto: 'tcp' | 'udp', direction: 'ingress' | 'egress'): string[] {
+  return [`${port}/${proto}/${direction}`, `${port}/${proto}/both`, `${port}/any/${direction}`, `${port}/any/both`];
+}
+
+/** True when a rule passes `port/proto` (allow or log), now or once the expiring drops ahead of it lapse. */
+export function portEverAllowed(
+  rules: readonly EBPFPortPolicy[] | null | undefined,
+  port: number,
+  proto: 'tcp' | 'udp',
+  direction: 'ingress' | 'egress',
+  now = Date.now(),
+): boolean {
+  const live = effectiveRules(rules, now);
+  for (const slot of lookupOrder(port, proto, direction)) {
+    const rule = live.get(slot);
+    if (!rule) continue;
+    if (rule.action !== 'drop') return true;
+    if (!expires(rule)) return false;
+  }
+  return false;
+}
+
 /**
  * True when `port/proto` in `direction` is always allowed: the first live
  * rule in dataplane lookup order (exact protocol before any, the direction
@@ -284,7 +307,7 @@ export function portAlwaysAllowed(
   now = Date.now(),
 ): boolean {
   const live = effectiveRules(rules, now);
-  for (const slot of [`${port}/${proto}/${direction}`, `${port}/${proto}/both`, `${port}/any/${direction}`, `${port}/any/both`]) {
+  for (const slot of lookupOrder(port, proto, direction)) {
     const rule = live.get(slot);
     if (!rule) continue;
     if (expires(rule)) {

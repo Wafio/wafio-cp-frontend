@@ -409,7 +409,7 @@
     }
     portPolicyError = null;
     portRules = res.data?.policies ?? [];
-    protocolAnswer = { hostId: hid, supported: res.data?.other_protocols_supported, controlPlane: res.data?.control_plane_egress_supported };
+    protocolAnswer = { hostId: hid, supported: res.data?.other_protocols_supported, controlPlane: res.data?.control_plane_egress_supported, controlPlanePort: res.data?.control_plane_port };
     const next = normalizePortPolicy(res.data?.config, protocolAnswer.supported);
     const changed = !serverPortPolicy || countChanges(serverPortPolicy, next) > 0;
     serverPortPolicy = next;
@@ -477,7 +477,7 @@
     if (portRes.data) {
       portPolicyError = null;
       portRules = portRes.data.policies ?? [];
-      protocolAnswer = { hostId: hid, supported: portRes.data.other_protocols_supported, controlPlane: portRes.data.control_plane_egress_supported };
+      protocolAnswer = { hostId: hid, supported: portRes.data.other_protocols_supported, controlPlane: portRes.data.control_plane_egress_supported, controlPlanePort: portRes.data.control_plane_port };
       const next = normalizePortPolicy(portRes.data.config, protocolAnswer.supported);
       const changed = !serverPortPolicy || countChanges(serverPortPolicy, next) > 0;
       serverPortPolicy = next;
@@ -689,6 +689,8 @@
       blocklist,
       egressList,
       sshPorts,
+      controlPlaneSupported: controlPlaneSupport,
+      controlPlanePort: protocolAnswer?.controlPlanePort,
       counts: {
         blocklist: windows.block?.total ?? blocklist.length,
         egress: windows.egress?.total ?? egressList.length,
@@ -1188,6 +1190,7 @@
               savedPortPolicy={serverPortPolicy}
               otherProtocolsSupported={protocolSupport}
               controlPlaneSupported={controlPlaneSupport}
+              controlPlanePort={protocolAnswer?.controlPlanePort}
               onsave={requestSave}
               ondiscard={discardSettings}
               onaddrule={() => openAdd('port')}

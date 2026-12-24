@@ -149,6 +149,8 @@ export interface ProtocolAnswer {
   supported: boolean | undefined;
   /** `control_plane_egress_supported` of the same answer. */
   controlPlane?: boolean;
+  /** `control_plane_port` of the same answer. */
+  controlPlanePort?: number;
 }
 
 /** An older control plane does not always say never_reported; its host record then has no info. */

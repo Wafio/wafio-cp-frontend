@@ -27,6 +27,7 @@
     savedPortPolicy = null,
     otherProtocolsSupported = undefined,
     controlPlaneSupported = undefined,
+    controlPlanePort = undefined,
     onsave,
     ondiscard,
     onaddrule,
@@ -43,6 +44,7 @@
     savedPortPolicy?: EBPFPortPolicyConfig | null;
     otherProtocolsSupported?: boolean;
     controlPlaneSupported?: boolean;
+    controlPlanePort?: number;
     onsave: () => void;
     ondiscard: () => void;
     onaddrule: () => void;
@@ -125,7 +127,7 @@
   {@render section('protections', 'Protections and logging', 'Which kernel checks run and what the agent reports.', protectionBody)}
 
   {#snippet portBody()}
-    <PortPolicyManager bind:value={draft.portPolicy} saved={savedPortPolicy} otherSupported={otherProtocolsSupported} {controlPlaneSupported} conntrack={draft.config.global.enable_conntrack} {portRules} {sshPorts} {disabled} {onaddrule} />
+    <PortPolicyManager bind:value={draft.portPolicy} saved={savedPortPolicy} otherSupported={otherProtocolsSupported} {controlPlaneSupported} {controlPlanePort} conntrack={draft.config.global.enable_conntrack} {portRules} {sshPorts} {disabled} {onaddrule} />
   {/snippet}
   {@render section('ports', 'Port rules and default policy', 'The rules themselves are listed in Access rules.', portBody)}
 

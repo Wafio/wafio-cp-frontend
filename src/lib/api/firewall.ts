@@ -425,6 +425,8 @@ export interface EBPFPortPoliciesSnapshot {
   other_protocols_supported?: boolean;
   /** The host's agent applies control_plane_egress. Absent on older control planes. */
   control_plane_egress_supported?: boolean;
+  /** Agent gRPC port of the control plane, which an outbound rule for it names. */
+  control_plane_port?: number;
 }
 
 export async function getEBPFPortPolicies(projectId: string, agentId?: string, hostId?: string, signal?: AbortSignal) {
