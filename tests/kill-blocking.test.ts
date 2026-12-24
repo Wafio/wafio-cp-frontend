@@ -45,11 +45,11 @@ describe('killBlocking', () => {
     expect(killBlocking(kill, blocking)).toEqual(standardText);
     expect(killBlocking({ ...kill, enforcement_coverage: 'standard' }, blocking)).toEqual(standardText);
   });
-  test('with full coverage it says the added calls are killed after they run, not blocked', () => {
+  test('with full coverage links and long paths are blocked, the other added calls are killed after they run', () => {
     const full = { ...kill, enforcement_coverage: 'full' as const };
     const text = {
       label: 'Blocks or kills',
-      help: 'The kernel fails the operations standard coverage matches before they take effect (BPF-LSM), then the process is killed. The calls full coverage adds, such as setresuid instead of setuid or a link instead of a rename, are not blocked: the kill follows the call.',
+      help: 'The kernel fails the operations standard coverage matches, links onto a watched path and very long paths before they take effect (BPF-LSM), then the process is killed. The other calls full coverage adds, such as setresuid instead of setuid, are not blocked: the kill follows the call.',
     };
     expect(killBlocking(full, { ...blocking, enforcement_coverage_supported: true })).toEqual(text);
     // Offline agent: support is unknown, the stored choice counts.
