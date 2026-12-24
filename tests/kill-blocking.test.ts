@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { updateKillBlocking, type TraceStatus } from '../src/lib/api';
 import { tierFor } from '../src/lib/confirm-tiers';
-import { correlationSummary, enforcementSummary, killBlockingOff, killBlockingView, lsmUnsureHelp } from '../src/lib/trace-status';
+import { correlationSummary, enforcementSummary, killBlockingOff, killBlockingView, lsmUnsureHelp, nextTraceStatus } from '../src/lib/trace-status';
 import { killBlocking, killBlockingPolicies } from '../src/lib/components/runtime/policy';
 
 const base: TraceStatus = {
@@ -300,6 +300,64 @@ describe('killBlocking', () => {
     expect(killBlocking(kill, { ...base, running: false, lsm_state: '' })).toBeNull();
     expect(killBlocking(kill, base)).toBeNull();
     expect(killBlocking(kill, null)).toBeNull();
+  });
+});
+
+describe('the status from poll answers and stream frames', () => {
+  // What the control plane sends when it could not read the choice: neither field.
+  const unread: TraceStatus = { ...base, lsm_state: 'off' };
+
+  test('an answer or a frame without the Kill blocking fields keeps the last ones', () => {
+    for (const frame of [false, true]) {
+      const next = nextTraceStatus(on, { ...base, lsm_state: 'active', lsm_policies: 2, lsm_denied: 12 }, frame);
+      expect(next).toMatchObject({ kill_blocking: true, kill_blocking_unavailable: '', lsm_policies: 2 });
+      expect(owner(next).line).toBe('On: 2 Kill policies block before the kill, 12 operations blocked.');
+    }
+  });
+
+  test('an answer replaces the status, a frame updates it, and a new value wins', () => {
+    expect(nextTraceStatus(on, host, false)).toEqual(host);
+    expect(nextTraceStatus(on, base, false).lsm_state).toBeUndefined();
+    expect(nextTraceStatus(on, base, true).lsm_state).toBe('active');
+    expect(nextTraceStatus(on, { ...base, kill_blocking: null, kill_blocking_unavailable: 'host_off' }, true)).toMatchObject({ kill_blocking: null, kill_blocking_unavailable: 'host_off' });
+  });
+
+  test('a control plane that never sends them shows no section', () => {
+    expect(killBlockingView(nextTraceStatus(null, unread, false), true, true)).toBeNull();
+    expect(killBlockingView(nextTraceStatus(unread, unread, false), true, true)).toBeNull();
+    expect(killBlockingView(nextTraceStatus(unread, unread, true), true, true)).toBeNull();
+  });
+
+  test('tracing stops: the frame carries running false and both fields, and nothing still says it blocks', () => {
+    const stopped = nextTraceStatus(
+      { ...on, lsm_unsure: 4, policies_total: 4, bundle_status: { trace_config: { status: 'applied' } } } as unknown as TraceStatus,
+      { running: false, agent_online: true, kill_blocking: true, kill_blocking_unavailable: 'tracing_stopped' } as TraceStatus,
+      true,
+    );
+    expect(owner(stopped)).toMatchObject({ checked: true, locked: false, line: 'On here, but not working. Not available while runtime tracing is stopped.' });
+    expect(lsmUnsureHelp(stopped)).toBeNull();
+    expect(enforcementSummary(stopped)).toBe('Detection only');
+    expect(stopped.bundle_status).toBeDefined();
+    expect(killBlocking({ id: 7, action: 'kill', enabled: true }, stopped)).toBeNull();
+    expect(owner({ ...stopped, kill_blocking: null })).toMatchObject({ checked: false, locked: true, line: 'Not available while runtime tracing is stopped.' });
+  });
+
+  test('the agent disconnects: "seen" follows agent_last_seen of each frame', () => {
+    const gone = (minutes: number) => ({
+      agent_online: false,
+      kill_blocking: true,
+      kill_blocking_unavailable: 'not_connected' as const,
+      agent_last_seen: new Date(Date.now() - minutes * 60_000 - 1000).toISOString(),
+    });
+    const first = nextTraceStatus(on, gone(2) as TraceStatus, true);
+    expect(owner(first).line).toBe('Not connected. Last known state: on, seen 2 min ago.');
+    expect(owner(nextTraceStatus(first, gone(5) as TraceStatus, true)).line).toBe('Not connected. Last known state: on, seen 5 min ago.');
+  });
+
+  test('the page takes both through nextTraceStatus', async () => {
+    const page = await Bun.file(new URL('../src/routes/projects/[id]/host/trace/+page.svelte', import.meta.url)).text();
+    expect(page).toContain('status = nextTraceStatus(status, res.data, false);');
+    expect(page).toContain('status = nextTraceStatus(status, data.trace, true);');
   });
 });
 

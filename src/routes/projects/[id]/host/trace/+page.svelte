@@ -32,7 +32,7 @@
     type TraceStatus,
   } from '#lib/api.js';
   import { formatDateTime, formatNumber } from '#lib/format.js';
-  import { enforcementSummary, traceLossNotice } from '#lib/trace-status.js';
+  import { enforcementSummary, nextTraceStatus, traceLossNotice } from '#lib/trace-status.js';
   import { createHostScope, createLifecycle } from '#lib/host-scope.svelte.js';
   import { getProjectContext } from '#lib/project-context.svelte.js';
   import { usePageTitle } from '#lib/page-meta.svelte.js';
@@ -181,7 +181,7 @@
     }
     statusError = null;
     const wasOnline = status?.agent_online === true;
-    status = res.data;
+    status = nextTraceStatus(status, res.data, false);
     if ((status.agent_online === true) !== wasOnline) syncStream();
   }
 
@@ -241,7 +241,7 @@
           if (!scope.isStale(epoch)) liveEnforcement.push(entries);
         },
         onStatus: (data) => {
-          if (!scope.isStale(epoch) && data.trace) status = { ...(status ?? {}), ...data.trace } as TraceStatus;
+          if (!scope.isStale(epoch) && data.trace) status = nextTraceStatus(status, data.trace, true);
         },
         onFatal: (error) => {
           if (scope.isStale(epoch)) return;

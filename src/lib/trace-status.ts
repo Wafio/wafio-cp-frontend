@@ -34,6 +34,16 @@ export function protectedSummary(s: TraceStatus | null | undefined): string {
   return refused > 0 ? `${base} · ${formatNumber(refused)} forks not inserted` : base;
 }
 
+/** The status after a poll answer, which replaces it, or a stream frame, which updates it. */
+export function nextTraceStatus(last: TraceStatus | null, next: TraceStatus, frame: boolean): TraceStatus {
+  if (frame && next.running !== false) return { ...last, ...next };
+  // The control plane leaves both Kill blocking fields out when it could not read the choice.
+  const kept = { kill_blocking: last?.kill_blocking, kill_blocking_unavailable: last?.kill_blocking_unavailable };
+  if (!frame) return { ...kept, ...next } as TraceStatus;
+  // Without tracing nothing the agent said before holds. Only answers carry delivery and ingestion, so those stay.
+  return { ...kept, bundle_status: last?.bundle_status, ingestion: last?.ingestion, ...next } as TraceStatus;
+}
+
 /** Whether the host blocks with BPF-LSM (Kill fails the operation, then kills). */
 export function lsmBlocking(s: TraceStatus | null | undefined): boolean {
   return s?.lsm_state === 'active' || s?.lsm_state === 'unverified';
