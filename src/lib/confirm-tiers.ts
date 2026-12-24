@@ -47,6 +47,9 @@ export const CONFIRM_TIERS = {
   'lower-protection': 'simple',
   'enable-firewall': 'simple',
   'enter-enforce': 'simple',
+  // Kill blocking (BPF-LSM) of a host: the switch turns it back.
+  'enable-kill-blocking': 'simple',
+  'disable-kill-blocking': 'simple',
   // Visitors get the maintenance page instead of the site; turning it off undoes it.
   'enable-maintenance': 'simple',
   // The agent starts or stops serving HTTPS for an application; switching back undoes it.

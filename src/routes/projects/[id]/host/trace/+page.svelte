@@ -32,7 +32,7 @@
     type TraceStatus,
   } from '#lib/api.js';
   import { formatDateTime, formatNumber } from '#lib/format.js';
-  import { enforcementSummary, traceLossNotice } from '#lib/trace-status.js';
+  import { enforcementSummary, nextTraceStatus, traceLossNotice } from '#lib/trace-status.js';
   import { createHostScope, createLifecycle } from '#lib/host-scope.svelte.js';
   import { getProjectContext } from '#lib/project-context.svelte.js';
   import { usePageTitle } from '#lib/page-meta.svelte.js';
@@ -181,7 +181,7 @@
     }
     statusError = null;
     const wasOnline = status?.agent_online === true;
-    status = res.data;
+    status = nextTraceStatus(status, res.data, false);
     if ((status.agent_online === true) !== wasOnline) syncStream();
   }
 
@@ -241,7 +241,7 @@
           if (!scope.isStale(epoch)) liveEnforcement.push(entries);
         },
         onStatus: (data) => {
-          if (!scope.isStale(epoch) && data.trace) status = { ...(status ?? {}), ...data.trace } as TraceStatus;
+          if (!scope.isStale(epoch) && data.trace) status = nextTraceStatus(status, data.trace, true);
         },
         onFatal: (error) => {
           if (scope.isStale(epoch)) return;
@@ -346,7 +346,7 @@
   );
 
   const agentOnline = $derived(status?.agent_online === true);
-  const neverReported = $derived(Boolean((status as (TraceStatus & { never_reported?: boolean }) | null)?.never_reported));
+  const neverReported = $derived(Boolean(status?.never_reported));
   const lossNotice = $derived(traceLossNotice(status));
   const hostLabel = $derived(hostName || (scope.hostId ? `Host ${scope.hostId.slice(0, 8)}` : ''));
   const streamText = $derived.by(() => {
@@ -532,7 +532,7 @@
                   onpoliciesimported={() => (policiesVersion += 1)}
                 />
               {:else if url.tab === 'agent'}
-                <AgentView {projectId} {scope} {hostLabel} {status} {stats} {eventTypes} {canConfigure} onsaved={() => void loadStatus()} />
+                <AgentView {projectId} {scope} {hostLabel} {status} {stats} {eventTypes} {canConfigure} {canManage} onsaved={() => loadStatus()} />
               {/if}
         </div>
       {/key}
@@ -604,6 +604,10 @@
     align-items: center;
     gap: var(--sp-2) var(--sp-3);
     min-width: 0;
+  }
+  /* "Agent offline · last seen …" is wider than a phone. */
+  .host-id :global(.ui-status) {
+    white-space: normal;
   }
   .host-name {
     margin: 0;

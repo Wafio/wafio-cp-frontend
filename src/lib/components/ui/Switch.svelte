@@ -15,6 +15,7 @@
     hint = undefined,
     id = undefined,
     disabled = false,
+    locked = false,
     hideLabel = false,
     onchange = undefined,
     children = undefined
@@ -24,6 +25,8 @@
     hint?: string;
     id?: string;
     disabled?: boolean;
+    /** Cannot be flipped but stays in the tab order, and its hint and children are read out: they say why. */
+    locked?: boolean;
     /** The label is read by assistive technology only (a switch in a table row whose row header names it). */
     hideLabel?: boolean;
     /** Called after the user flips the switch, with the new value. */
@@ -35,22 +38,24 @@
   const uid = $props.id();
   const controlId = $derived(id ?? `${uid}-switch`);
   const hintId = $derived(`${controlId}-hint`);
+  const moreId = $derived(`${controlId}-more`);
+  const describedBy = $derived(hideLabel ? undefined : [hint && hintId, locked && children && moreId].filter(Boolean).join(' ') || undefined);
 
   function flip() {
-    if (disabled) return;
+    if (disabled || locked) return;
     checked = !checked;
     onchange?.(checked);
   }
 </script>
 
-<div class="sw" class:is-disabled={disabled}>
+<div class="sw" class:is-disabled={disabled} class:is-locked={locked}>
   {#if hideLabel}
     <label class="sr-only" for={controlId}>{label}</label>
   {:else}
     <div class="sw-text">
       <label for={controlId}>{label}</label>
       {#if hint}<p id={hintId}>{hint}</p>{/if}
-      {@render children?.()}
+      {#if locked}<div id={moreId}>{@render children?.()}</div>{:else}{@render children?.()}{/if}
     </div>
   {/if}
   <button
@@ -59,7 +64,8 @@
     id={controlId}
     class="sw-control"
     aria-checked={checked}
-    aria-describedby={hint && !hideLabel ? hintId : undefined}
+    aria-describedby={describedBy}
+    aria-disabled={locked || undefined}
     {disabled}
     onclick={flip}
   >
@@ -114,6 +120,8 @@
   [aria-checked='true'] .sw-thumb { left: 18px; background: var(--text-on-accent); }
   .sw-control:disabled { cursor: not-allowed; opacity: 0.55; }
   .is-disabled label { cursor: not-allowed; color: var(--text-muted); }
+  .is-locked label, .sw-control[aria-disabled='true'] { cursor: not-allowed; }
+  [aria-disabled='true'] :is(.sw-track, .sw-state) { opacity: 0.4; }
   @media (prefers-reduced-motion: no-preference) {
     .sw-thumb { transition: left 0.12s; }
   }

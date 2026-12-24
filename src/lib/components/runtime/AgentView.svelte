@@ -7,7 +7,7 @@
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { correlationSummary, enforcementSummary, killCandidatesLost, lsmSummary, priorityRingSummary, protectedSummary, traceLossBreakdown, traceLossNotice } from '#lib/trace-status.js';
+  import { correlationSummary, enforcementSummary, killCandidatesLost, priorityRingSummary, protectedSummary, traceLossBreakdown, traceLossNotice } from '#lib/trace-status.js';
   import { telemetryRows, telemetrySummary } from '#lib/telemetry-status.js';
   import { getTraceConfig, listPolicies, updateTraceConfig, type TraceConfig, type TraceEventTypeInfo, type TraceStats, type TraceStatus } from '#lib/api.js';
   import { createDirtyTracker } from '#lib/dirty.svelte.js';
@@ -24,6 +24,7 @@
   import Spinner from '#lib/components/ui/Spinner.svelte';
   import StatusDot from '#lib/components/ui/StatusDot.svelte';
   import Switch from '#lib/components/ui/Switch.svelte';
+  import KillBlocking from './KillBlocking.svelte';
   import { MIN_SEVERITY_CHOICES, hasEnforcingPolicies, traceConfigLosses, traceConfigSaveTier } from './policy';
 
   let {
@@ -34,6 +35,7 @@
     stats,
     eventTypes,
     canConfigure = false,
+    canManage = false,
     onsaved,
   }: {
     projectId: string;
@@ -43,8 +45,9 @@
     stats: Partial<TraceStats> | null;
     eventTypes: TraceEventTypeInfo[];
     canConfigure?: boolean;
-    /** The configuration was saved (the page refreshes the status). */
-    onsaved: () => void;
+    canManage?: boolean;
+    /** The configuration or Kill blocking was saved (the page refreshes the status). */
+    onsaved: () => void | Promise<unknown>;
   } = $props();
 
   const life = createLifecycle();
@@ -148,7 +151,7 @@
 
   const agentOnline = $derived(status?.agent_online === true);
   /** GET /trace/status answers {running:false, agent_online, never_reported:true} before the first report. */
-  const neverReported = $derived(Boolean((status as (TraceStatus & { never_reported?: boolean }) | null)?.never_reported));
+  const neverReported = $derived(Boolean(status?.never_reported));
   const lossNotice = $derived(traceLossNotice(status));
   const lossBreakdown = $derived(traceLossBreakdown(status));
   const reportsRecentLoss = $derived(typeof status?.loss_window_sec === 'number');
@@ -180,7 +183,6 @@
         <div><dt>Uptime</dt><dd>{formatDuration(status.uptime_ms, 'ms')}</dd></div>
         <div><dt>Userspace process kill</dt><dd>{status.userspace_kill_supported === false ? 'Unavailable (no stable process identity)' : status.userspace_kill_supported ? 'Supported' : 'Unknown'}</dd></div>
         <div><dt>Protected processes</dt><dd>{protectedSummary(status)}</dd></div>
-        <div><dt>Kill blocking</dt><dd>{lsmSummary(status)}</dd></div>
         <div><dt>Correlation kills</dt><dd>{correlationSummary(status)}</dd></div>
         <div><dt>Agent ID</dt><dd><code>{scope.agentId ?? 'n/a'}</code></dd></div>
       </dl>
@@ -189,6 +191,13 @@
       {/if}
     {/if}
   </section>
+
+  {#if typeof status?.kill_blocking_unavailable === 'string'}
+    <section class="panel" aria-labelledby="kill-blocking-title">
+      <h2 id="kill-blocking-title" class="section-title">Kill blocking (BPF-LSM)</h2>
+      <KillBlocking {projectId} {scope} {hostLabel} {status} {canConfigure} {canManage} onchanged={onsaved} />
+    </section>
+  {/if}
 
   <section class="panel" aria-labelledby="capture-title">
     <h2 id="capture-title" class="section-title">Capture health</h2>
