@@ -42,7 +42,7 @@ export const MIN_SEVERITY_CHOICES = [
 
 export const COVERAGE_CHOICES: Array<{ value: 'standard' | 'full'; label: string; description: string }> = [
   { value: 'standard', label: 'Standard', description: 'Matches only the calls the event type names, such as setuid.' },
-  { value: 'full', label: 'Full', description: 'Also matches the same action done another way, such as setresuid instead of setuid, a link instead of a rename, or a file moved onto a watched path.' },
+  { value: 'full', label: 'Full', description: 'Also matches the same action done another way, such as setresuid instead of setuid, a link instead of a rename, or a file moved onto a watched path. It also matches a file reached through a link, and the log entry names both paths.' },
 ];
 
 /** Full coverage records calls PHP, Java and .NET make in normal work under these event types. */
