@@ -34,8 +34,21 @@ export function protectedSummary(s: TraceStatus | null | undefined): string {
   return refused > 0 ? `${base} · ${formatNumber(refused)} forks not inserted` : base;
 }
 
+/** What the agent leaves out of its status while it is empty. */
+const OMITTED_WHEN_EMPTY = {
+  lsm_policy_ids: undefined,
+  lsm_candidate_ids: undefined,
+  kprobe_probes: undefined,
+  protected_fork_refused: undefined,
+  map_sizing: undefined,
+  forward_filter: undefined,
+  forward_filter_digest: undefined,
+};
+
 /** The status after a poll answer, which replaces it, or a stream frame, which updates it. */
 export function nextTraceStatus(last: TraceStatus | null, next: TraceStatus, frame: boolean): TraceStatus {
+  // lsm_state marks a status the agent wrote: there a field left out is empty, not unchanged.
+  if (next.lsm_state !== undefined) next = { ...OMITTED_WHEN_EMPTY, ...next };
   if (frame && next.running !== false) return { ...last, ...next };
   // The control plane leaves both Kill blocking fields out when it could not read the choice.
   const kept = { kill_blocking: last?.kill_blocking, kill_blocking_unavailable: last?.kill_blocking_unavailable };

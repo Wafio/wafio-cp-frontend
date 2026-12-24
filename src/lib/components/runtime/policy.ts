@@ -293,12 +293,18 @@ export function policyPlacement(policy: Pick<EnforcementPolicy, 'action' | 'auto
   return { label: 'Userspace', help: 'The agent evaluates the rule after reading the event; supports every match but adds a short delay.' };
 }
 
+/** The kernel compares a process name whole, so a policy that matches part of one blocks only a name equal to a term. */
+function matchesPartOfName(policy: Pick<EnforcementPolicy, 'match_comm' | 'match_comm_mode'>): boolean {
+  // No stored mode means substring.
+  return Boolean(policy.match_comm) && policy.match_comm_mode !== 'exact';
+}
+
 /**
  * How an enabled Kill policy acts on its host: BPF-LSM fails the operation first, or it only kills, because the kernel
  * cannot match the policy exactly or the host does not block. null for other policies and when the host does not say.
  */
 export function killBlocking(
-  policy: Pick<EnforcementPolicy, 'id' | 'action' | 'enabled' | 'enforcement_coverage'>,
+  policy: Pick<EnforcementPolicy, 'id' | 'action' | 'enabled' | 'enforcement_coverage' | 'match_comm' | 'match_comm_mode'>,
   status: TraceStatus | null | undefined,
 ): { label: string; help: string } | null {
   if (!policy.enabled || !isEnforcingAction(policy.action)) return null;
@@ -307,29 +313,31 @@ export function killBlocking(
   if (!lsmBlocking(status)) return null;
   if (status?.lsm_policy_ids?.includes(policy.id)) {
     // With full coverage the kernel also refuses links and very long paths. An agent without full coverage applies standard.
-    if (policy.enforcement_coverage === 'full' && status.enforcement_coverage_supported !== false) {
-      return {
-        label: 'Blocks or kills',
-        help: 'The kernel fails the operations standard coverage matches, links onto a watched path and very long paths before they take effect (BPF-LSM), then the process is killed. The other calls full coverage adds, such as setresuid instead of setuid, are not blocked: the kill follows the call.',
-      };
-    }
-    return { label: 'Blocks, then kills', help: 'The kernel fails the matching operation before it takes effect (BPF-LSM), then the process is killed.' };
+    const full = policy.enforcement_coverage === 'full' && status.enforcement_coverage_supported !== false;
+    const partial = matchesPartOfName(policy);
+    let help = full
+      ? 'The kernel fails the operations standard coverage matches, links onto a watched path and very long paths before they take effect (BPF-LSM), then the process is killed. The other calls full coverage adds, such as setresuid instead of setuid, are not blocked: the kill follows the call.'
+      : 'The kernel fails the matching operation before it takes effect (BPF-LSM), then the process is killed.';
+    if (partial) help += ' Blocking applies only to a process whose name equals a term. Another name the policy matches, such as nc.openbsd for the term nc, is only killed, after the operation.';
+    return { label: full || partial ? 'Blocks or kills' : 'Blocks, then kills', help };
   }
   return {
     label: 'Kills only',
-    help: 'The kernel cannot match this policy exactly (a relative path, a partial process name, a minimum severity above the event\'s lowest, or an event this kernel cannot block), so the operation runs and the process is killed after it.',
+    help: 'The kernel cannot match this policy exactly (a relative path, a minimum severity above the event\'s lowest, or an event this kernel cannot block), so the operation runs and the process is killed after it.',
   };
 }
 
 /** Enabled Kill policies by name, when Kill blocking is turned on: those the kernel tables can hold, and the rest. */
 export function killBlockingPolicies(
-  policies: ReadonlyArray<Pick<EnforcementPolicy, 'id' | 'name' | 'action' | 'enabled'>>,
+  policies: ReadonlyArray<Pick<EnforcementPolicy, 'id' | 'name' | 'action' | 'enabled' | 'match_comm' | 'match_comm_mode'>>,
   candidateIds: readonly number[] = [],
-): { blocks: string[]; kills: string[] } {
+): { blocks: string[]; kills: string[]; partial: boolean } {
   const kill = policies.filter((p) => p.enabled && isEnforcingAction(p.action));
+  const blocks = kill.filter((p) => candidateIds.includes(p.id));
   return {
-    blocks: kill.filter((p) => candidateIds.includes(p.id)).map((p) => p.name),
+    blocks: blocks.map((p) => p.name),
     kills: kill.filter((p) => !candidateIds.includes(p.id)).map((p) => p.name),
+    partial: blocks.some(matchesPartOfName),
   };
 }
 

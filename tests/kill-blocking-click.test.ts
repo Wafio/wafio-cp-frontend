@@ -1,15 +1,17 @@
-// What a click, Enter and Space on the Kill blocking switch send, with the component running in a DOM.
+// Kill blocking with the components running in a DOM: what a click, Enter and Space on the switch send, and the
+// policy list following the status.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import { join } from 'node:path';
 import type { TraceStatus } from '../src/lib/api';
+import { nextTraceStatus } from '../src/lib/trace-status';
 import { bundleForBrowser } from './support/dom';
 
 let ui: typeof import('./support/kill-blocking-entry');
 let sent: { method: string; path: string; body?: unknown }[] = [];
 let refusal: { status: number; body: Record<string, string> } | null = null;
 let refreshed = 0;
-let policies: { id: number; name: string; action: 'kill'; enabled: boolean }[] = [];
+let policies: { id: number; name: string; action: 'kill'; enabled: boolean; match_comm?: string; match_comm_mode?: 'word' | 'exact' }[] = [];
 let mounted: Record<string, unknown> | null = null;
 
 const status: TraceStatus = {
@@ -93,19 +95,45 @@ describe.each(['click', 'Enter', 'Space'] as const)('%s on the switch', (how) =>
   });
 });
 
-test('turning on names each Kill policy under the text that says what it will do', async () => {
+test.each([
+  ['exact', 'These Kill policies start to block:'],
+  ['word', 'These Kill policies start to block. One that matches part of a process name blocks only a process whose name equals a term:'],
+] as const)('turning on names each Kill policy under the text that says what it will do (%s name)', async (match_comm_mode, blocks) => {
   const control = await open();
   policies = [
-    { id: 1, name: 'Stop shells', action: 'kill', enabled: true },
+    { id: 1, name: 'Stop shells', action: 'kill', enabled: true, match_comm: 'sh', match_comm_mode },
     { id: 2, name: 'Guard tmp', action: 'kill', enabled: true },
   ];
   use(control, 'click');
   await settle();
   const lists = [...document.querySelectorAll('dialog ul')].map((list) => [list.previousElementSibling?.textContent, [...list.children].map((item) => item.textContent)]);
   expect(lists).toEqual([
-    ['These Kill policies start to block:', ['Stop shells']],
+    [blocks, ['Stop shells']],
     ['These only kill, as now, because the kernel cannot match them exactly:', ['Guard tmp']],
   ]);
+});
+
+test('the policy list shows the status the page holds, also after a stream frame', async () => {
+  await open();
+  await ui.unmount(mounted!);
+  document.body.innerHTML = '';
+  sent = [];
+  policies = [{ id: 7, name: 'Protect certificates', action: 'kill', enabled: true }];
+  const props = ui.reactive({
+    projectId: 'p1',
+    scope: { epoch: 0, isStale: () => false, agentId: 'g1', hostId: '' },
+    section: 'enforcement',
+    status: { ...status, lsm_state: 'active', lsm_policy_ids: [7] } as TraceStatus,
+  });
+  mounted = ui.mount(ui.PoliciesView, { target: document.body, props: props as never });
+  await settle();
+  expect(document.body.textContent).toContain('Blocks, then kills');
+  // The agent leaves the empty list out.
+  props.status = nextTraceStatus(props.status, { running: true, lsm_state: 'active' } as TraceStatus, true);
+  ui.flushSync();
+  expect(document.body.textContent).toContain('Kills only');
+  expect(document.body.textContent).not.toContain('Blocks, then kills');
+  expect(sent.filter((r) => r.path.includes('/status'))).toEqual([]);
 });
 
 test('a host that is not connected any more: the message shows, the switch stays, the status is read again', async () => {
