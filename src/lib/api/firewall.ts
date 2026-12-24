@@ -403,6 +403,9 @@ export interface EBPFPortPolicy {
 /** What a default deny does with protocols other than TCP and UDP. */
 export type OtherProtocols = 'allow' | 'essential' | 'deny';
 
+/** Who may open connections to the control plane's address and port past the egress policy. */
+export type ControlPlaneEgress = 'any_process' | 'agents_only';
+
 export interface EBPFPortPolicyConfig {
   enabled: boolean;
   default_ingress: string; // "allow" | "deny"
@@ -410,6 +413,8 @@ export interface EBPFPortPolicyConfig {
   // Absent = allow. A save without the field keeps the stored value.
   other_protocols_ingress?: OtherProtocols;
   other_protocols_egress?: OtherProtocols;
+  // Absent = any_process, and nobody has chosen. A save without the field keeps the stored value.
+  control_plane_egress?: ControlPlaneEgress;
 }
 
 export interface EBPFPortPoliciesSnapshot {
@@ -418,6 +423,10 @@ export interface EBPFPortPoliciesSnapshot {
   count: number;
   /** The host's agent applies the other-protocols settings and rules without ports. Absent on older control planes. */
   other_protocols_supported?: boolean;
+  /** The host's agent applies control_plane_egress. Absent on older control planes. */
+  control_plane_egress_supported?: boolean;
+  /** Agent gRPC port of the control plane, which an outbound rule for it names. */
+  control_plane_port?: number;
 }
 
 export async function getEBPFPortPolicies(projectId: string, agentId?: string, hostId?: string, signal?: AbortSignal) {

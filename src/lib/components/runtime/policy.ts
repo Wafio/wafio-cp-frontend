@@ -42,7 +42,7 @@ export const MIN_SEVERITY_CHOICES = [
 
 export const COVERAGE_CHOICES: Array<{ value: 'standard' | 'full'; label: string; description: string }> = [
   { value: 'standard', label: 'Standard', description: 'Matches only the calls the event type names, such as setuid.' },
-  { value: 'full', label: 'Full', description: 'Also matches the same action done another way, such as setresuid instead of setuid, a link instead of a rename, or a file moved onto a watched path.' },
+  { value: 'full', label: 'Full', description: 'Also matches the same action done another way, such as setresuid instead of setuid, a link instead of a rename, or a file moved onto a watched path. It also matches a file reached through a link, and the log entry names both paths. With Kill blocking on, it also refuses links and very long paths.' },
 ];
 
 /** Full coverage records calls PHP, Java and .NET make in normal work under these event types. */
@@ -303,11 +303,11 @@ export function killBlocking(
 ): { label: string; help: string } | null {
   if (!policy.enabled || !isEnforcingAction(policy.action) || !lsmBlocking(status)) return null;
   if (status?.lsm_policy_ids?.includes(policy.id)) {
-    // The kernel refuses the same operations under both coverages. An agent without full coverage applies standard.
+    // With full coverage the kernel also refuses links and very long paths. An agent without full coverage applies standard.
     if (policy.enforcement_coverage === 'full' && status.enforcement_coverage_supported !== false) {
       return {
         label: 'Blocks or kills',
-        help: 'The kernel fails the operations standard coverage matches before they take effect (BPF-LSM), then the process is killed. The calls full coverage adds, such as setresuid instead of setuid or a link instead of a rename, are not blocked: the kill follows the call.',
+        help: 'The kernel fails the operations standard coverage matches, links onto a watched path and very long paths before they take effect (BPF-LSM), then the process is killed. The other calls full coverage adds, such as setresuid instead of setuid, are not blocked: the kill follows the call.',
       };
     }
     return { label: 'Blocks, then kills', help: 'The kernel fails the matching operation before it takes effect (BPF-LSM), then the process is killed.' };
