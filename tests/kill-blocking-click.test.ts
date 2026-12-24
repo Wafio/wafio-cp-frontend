@@ -9,6 +9,7 @@ let ui: typeof import('./support/kill-blocking-entry');
 let sent: { method: string; path: string; body?: unknown }[] = [];
 let refusal: { status: number; body: Record<string, string> } | null = null;
 let refreshed = 0;
+let policies: { id: number; name: string; action: 'kill'; enabled: boolean }[] = [];
 let mounted: Record<string, unknown> | null = null;
 
 const status: TraceStatus = {
@@ -26,7 +27,7 @@ beforeAll(async () => {
     const method = init.method ?? 'GET';
     const body = init.body ? JSON.parse(String(init.body)) : undefined;
     sent.push({ method, path: url.pathname + url.search, ...(body && { body }) });
-    const answer = method === 'PUT' ? (refusal?.body ?? body) : url.pathname.endsWith('/policies') ? [] : status;
+    const answer = method === 'PUT' ? (refusal?.body ?? body) : url.pathname.endsWith('/policies') ? policies : { ...status, lsm_candidate_ids: [1] };
     return new Response(JSON.stringify(answer), { status: (method === 'PUT' && refusal?.status) || 200, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;
   ui = await bundleForBrowser(join(import.meta.dir, 'support/kill-blocking-entry.ts'));
@@ -43,6 +44,7 @@ async function open(over: Partial<TraceStatus> = {}) {
   sent = [];
   refreshed = 0;
   refusal = null;
+  policies = [];
   const target = document.body.appendChild(document.createElement('div'));
   const scope = { epoch: 0, isStale: () => false, agentId: 'g1', hostId: '' };
   const props = { projectId: 'p1', scope, hostLabel: 'web-01', status: { ...status, ...over }, canConfigure: true, canManage: true, onchanged: () => void refreshed++ };
@@ -89,6 +91,21 @@ describe.each(['click', 'Enter', 'Space'] as const)('%s on the switch', (how) =>
     expect(document.querySelector('dialog[open]')).toBeNull();
     expect(control.getAttribute('aria-checked')).toBe('false');
   });
+});
+
+test('turning on names each Kill policy under the text that says what it will do', async () => {
+  const control = await open();
+  policies = [
+    { id: 1, name: 'Stop shells', action: 'kill', enabled: true },
+    { id: 2, name: 'Guard tmp', action: 'kill', enabled: true },
+  ];
+  use(control, 'click');
+  await settle();
+  const lists = [...document.querySelectorAll('dialog ul')].map((list) => [list.previousElementSibling?.textContent, [...list.children].map((item) => item.textContent)]);
+  expect(lists).toEqual([
+    ['These Kill policies start to block:', ['Stop shells']],
+    ['These only kill, as now, because the kernel cannot match them exactly:', ['Guard tmp']],
+  ]);
 });
 
 test('a host that is not connected any more: the message shows, the switch stays, the status is read again', async () => {
