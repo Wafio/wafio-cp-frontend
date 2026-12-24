@@ -15,6 +15,7 @@
     "test": "bun test tests"
   },
   "devDependencies": {
+    "@happy-dom/global-registrator": "^21.0.4",
     "@sveltejs/adapter-static": "^4.0.1",
     "@sveltejs/kit": "^3.5.3",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",

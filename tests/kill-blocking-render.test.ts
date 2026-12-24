@@ -1,6 +1,5 @@
 // The Kill blocking section as it is rendered on the server, without a DOM: what the switch says to assistive
-// technology, and where the Agent tab shows it. Clicks cannot run here; what a click decides is tested in
-// kill-blocking.test.ts.
+// technology, and where the Agent tab shows it. Clicks and keys are in kill-blocking-click.test.ts.
 import './support/runes';
 import './support/ssr';
 import { describe, expect, test } from 'bun:test';
