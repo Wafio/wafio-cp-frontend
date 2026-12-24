@@ -22,6 +22,7 @@
   import Select from '#lib/components/ui/Select.svelte';
   import Switch from '#lib/components/ui/Switch.svelte';
   import { timeRangeLabel, timeRangeMinutes, type TimeRangeKey } from '#lib/components/ui/time-range.js';
+  import { killBlockingOff } from '#lib/trace-status.js';
   import { mitreFromEventTypes } from './mitre';
   import {
     COMM_MATCH_MODES,
@@ -109,6 +110,7 @@
   const isEdit = $derived(Boolean(policy));
   // Older control planes ignore the field, so the choice shows only where it is known to be stored.
   const coverageShown = $derived(showsCoverage(status, policy));
+  const blockingOff = $derived(killBlockingOff(status));
   const tier = $derived(policySaveTier(draft));
   const broadKill = $derived(needsKillAcknowledgement(draft));
   const downgrade = $derived(kernelWillDowngrade(draft));
@@ -247,6 +249,7 @@
         </label>
       {/each}
     </fieldset>
+    {#if draft.action === 'kill' && blockingOff}<span class="hint">{blockingOff}</span>{/if}
     <span class="hint">To block outbound traffic to an address, use <a href={egressHref}>Firewall, Access rules, Egress blocklist</a>.</span>
     {#if legacyAction}
       <Alert tone="warning" title={`The ${draft.action} action is no longer available`}>Choose one of the actions above before saving this policy.</Alert>
@@ -354,7 +357,7 @@
     </div>
 
     <div class="checks">
-      <Switch bind:checked={draft.kernel_enforce} label="Enforce in the kernel" hint="Instant; evaluates event type and severity only." />
+      <Switch bind:checked={draft.kernel_enforce} label="Enforce in the kernel" hint="Instant; evaluates event type and severity only. It does not turn Kill blocking on." />
       {#if downgrade}
         <Alert tone="warning" compact message="The kernel cannot evaluate process, file, UID or destination matches: the agent keeps this rule in userspace, one ring-buffer round trip later. Clear those fields for in-kernel enforcement." />
       {/if}

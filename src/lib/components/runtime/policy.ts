@@ -3,7 +3,7 @@
  * editor defaults, the match preview, confirmation tiers.
  */
 import type { CommMatchMode, EnforcementPolicy, TraceConfig, TraceEvent, TraceStatus } from '#lib/api.js';
-import { lsmBlocking } from '#lib/trace-status.js';
+import { killBlockingOff, lsmBlocking } from '#lib/trace-status.js';
 import { strictestTier, tierFor, tierForPolicySave, type ConfirmTier } from '../../confirm-tiers';
 import { matchTerms, policyHasNarrowingMatch } from '../../policyTemplates';
 import { severityRank } from '../../tone';
@@ -294,14 +294,17 @@ export function policyPlacement(policy: Pick<EnforcementPolicy, 'action' | 'auto
 }
 
 /**
- * How an enabled Kill policy acts on a host that blocks with BPF-LSM: it fails the operation first, or the kernel
- * cannot match it exactly and it only kills. null for other policies and hosts.
+ * How an enabled Kill policy acts on its host: BPF-LSM fails the operation first, or it only kills, because the kernel
+ * cannot match the policy exactly or the host does not block. null for other policies and when the host does not say.
  */
 export function killBlocking(
   policy: Pick<EnforcementPolicy, 'id' | 'action' | 'enabled' | 'enforcement_coverage'>,
   status: TraceStatus | null | undefined,
 ): { label: string; help: string } | null {
-  if (!policy.enabled || !isEnforcingAction(policy.action) || !lsmBlocking(status)) return null;
+  if (!policy.enabled || !isEnforcingAction(policy.action)) return null;
+  const off = killBlockingOff(status);
+  if (off) return { label: 'Kills only', help: off };
+  if (!lsmBlocking(status)) return null;
   if (status?.lsm_policy_ids?.includes(policy.id)) {
     // With full coverage the kernel also refuses links and very long paths. An agent without full coverage applies standard.
     if (policy.enforcement_coverage === 'full' && status.enforcement_coverage_supported !== false) {

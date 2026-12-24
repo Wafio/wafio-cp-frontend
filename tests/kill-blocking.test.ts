@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { TraceStatus } from '../src/lib/api';
-import { correlationSummary, enforcementSummary, lsmSummary } from '../src/lib/trace-status';
+import { correlationSummary, enforcementSummary, killBlockingOff, lsmSummary, lsmUnsureHelp } from '../src/lib/trace-status';
 import { killBlocking } from '../src/lib/components/runtime/policy';
 
 const base: TraceStatus = {
@@ -25,6 +25,15 @@ describe('lsmSummary', () => {
   test('active names the blocking policies and the blocked operations', () => {
     expect(lsmSummary(blocking)).toBe('On · 1 Kill policy blocks before the kill · 3 operations blocked');
     expect(lsmSummary({ ...blocking, lsm_state: 'unverified', lsm_policies: 2 })).toContain('2 Kill policies block');
+  });
+  test('operations the kernel could not check are counted and explained only when there are any', () => {
+    expect(lsmSummary({ ...blocking, lsm_unsure: 12 })).toBe('On · 1 Kill policy blocks before the kill · 3 operations blocked · 12 could not be checked');
+    expect(lsmSummary({ ...blocking, lsm_state: 'unverified', lsm_unsure: 12 })).toEndWith('could not be read) · 12 could not be checked');
+    expect(lsmUnsureHelp({ ...blocking, lsm_unsure: 12 })).toContain('The operation ran, and the kill follows it');
+    for (const status of [blocking, { ...blocking, lsm_unsure: 0 }, { ...blocking, lsm_state: 'off', lsm_unsure: 12 }, base, null]) {
+      expect(lsmUnsureHelp(status)).toBeNull();
+    }
+    expect(lsmSummary({ ...blocking, lsm_unsure: 0 })).not.toContain('could not be checked');
   });
   test('without a blocking Kill policy it says who uses it, not "0 operations blocked"', () => {
     expect(lsmSummary({ ...blocking, lsm_policies: 0, correlation_rules: 2 })).toBe('On · only kill chains use it');
@@ -59,11 +68,32 @@ describe('killBlocking', () => {
   test('a Kill policy the kernel cannot match only kills', () => {
     expect(killBlocking({ ...kill, id: 8 }, blocking)?.label).toBe('Kills only');
   });
-  test('no label for other actions, disabled policies, or hosts without blocking', () => {
+  test.each([
+    ['off', 'wafio-host-agent lsm enable turns it on.'],
+    ['kernel_lacks_bpf', 'wafio-host-agent lsm enable and a reboot turn Kill blocking on.'],
+    ['missing_object', '(see the agent log)'],
+    ['failed', '(see the agent log)'],
+  ])('on a host that reports %s a Kill policy only kills, and the help says why', (lsm_state, words) => {
+    const status = { ...base, lsm_state };
+    const help = killBlockingOff(status);
+    expect(help).toContain(words);
+    expect(help).toContain('the operation is not blocked');
+    expect(killBlocking(kill, status)).toEqual({ label: 'Kills only', help: help! });
+    expect(killBlocking({ ...kill, enforcement_coverage: 'full' }, status)?.label).toBe('Kills only');
+    expect(killBlocking({ ...kill, action: 'alert' }, status)).toBeNull();
+    expect(killBlocking({ ...kill, enabled: false }, status)).toBeNull();
+    expect(killBlockingOff({ ...status, running: false })).toBeNull();
+  });
+  test('a host that blocks has no such help', () => {
+    expect(killBlockingOff(blocking)).toBeNull();
+    expect(killBlockingOff({ ...blocking, lsm_state: 'unverified' })).toBeNull();
+  });
+  test('no label for other actions, disabled policies, a stopped trace or an agent that does not report', () => {
     expect(killBlocking({ ...kill, action: 'alert' }, blocking)).toBeNull();
     expect(killBlocking({ ...kill, enabled: false }, blocking)).toBeNull();
-    expect(killBlocking(kill, { ...blocking, lsm_state: 'off' })).toBeNull();
+    expect(killBlocking(kill, { ...base, running: false, lsm_state: '' })).toBeNull();
     expect(killBlocking(kill, base)).toBeNull();
+    expect(killBlocking(kill, null)).toBeNull();
   });
 });
 

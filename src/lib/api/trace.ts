@@ -118,6 +118,8 @@ export interface TraceStatus {
   lsm_denied_killed?: number;
   /** Last steps of correlation chains the kernel blocked. */
   lsm_denied_armed?: number;
+  /** Operations not blocked because the kernel could not check a condition. Absent on older agents. */
+  lsm_unsure?: number;
   /** Kill chains the agent runs, processes they killed and last steps they armed. Absent on older agents. */
   correlation_rules?: number;
   correlation_kills?: number;

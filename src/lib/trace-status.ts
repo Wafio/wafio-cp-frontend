@@ -53,7 +53,9 @@ export function lsmSummary(s: TraceStatus | null | undefined): string {
           : count(s.correlation_rules) > 0
             ? 'On · only kill chains use it'
             : 'On · no Kill policy or kill chain uses it';
-      return s.lsm_state === 'unverified' ? `${base} (the kernel's LSM list could not be read)` : base;
+      const state = s.lsm_state === 'unverified' ? `${base} (the kernel's LSM list could not be read)` : base;
+      const unsure = count(s.lsm_unsure);
+      return unsure > 0 ? `${state} · ${formatNumber(unsure)} could not be checked` : state;
     }
     case 'off':
       return 'Off on this host: Kill only kills (turn on with wafio-host-agent lsm enable)';
@@ -67,6 +69,29 @@ export function lsmSummary(s: TraceStatus | null | undefined): string {
       return 'Tracing stopped';
     default:
       return s.lsm_state;
+  }
+}
+
+/** What "could not be checked" in lsmSummary means; null when it says no such thing. */
+export function lsmUnsureHelp(s: TraceStatus | null | undefined): string | null {
+  return lsmBlocking(s) && count(s?.lsm_unsure) > 0
+    ? 'Could not be checked: the kernel could not test a condition, such as a path more than 32 directories deep, and did not block. The operation ran, and the kill follows it where the policy matches.'
+    : null;
+}
+
+/** Why a Kill policy does not block on this host; null while it blocks, the trace is stopped or the agent does not say. */
+export function killBlockingOff(s: TraceStatus | null | undefined): string | null {
+  if (!s?.running) return null;
+  switch (s.lsm_state) {
+    case 'off':
+      return 'Kill blocking is off on this host, so the process is killed but the operation is not blocked. wafio-host-agent lsm enable turns it on.';
+    case 'kernel_lacks_bpf':
+      return 'The running kernel lacks BPF-LSM, so the process is killed but the operation is not blocked. wafio-host-agent lsm enable and a reboot turn Kill blocking on.';
+    case 'missing_object':
+    case 'failed':
+      return 'Kill blocking did not start on this host (see the agent log), so the process is killed but the operation is not blocked.';
+    default:
+      return null;
   }
 }
 
