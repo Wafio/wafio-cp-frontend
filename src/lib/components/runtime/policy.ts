@@ -7,6 +7,7 @@ import { killBlockingOff, lsmBlocking } from '#lib/trace-status.js';
 import { strictestTier, tierFor, tierForPolicySave, type ConfirmTier } from '../../confirm-tiers';
 import { matchTerms, policyHasNarrowingMatch } from '../../policyTemplates';
 import { severityRank } from '../../tone';
+import { PASSWORD_FILES } from './detection';
 import { mitreForEvent } from './mitre';
 
 export type PolicyAction = 'simulate' | 'monitor' | 'alert' | 'kill';
@@ -258,6 +259,8 @@ export function validatePolicyDraft(draft: PolicyDraft): DraftValidation {
     .filter(Boolean);
   if (ports.some((p) => !/^\d+$/.test(p) || Number(p) < 1 || Number(p) > 65535)) {
     errors.match_dest_port = 'Enter ports from 1 to 65535, separated by commas.';
+  } else if (ports.length && draft.event_types?.length && draft.event_types.every((type) => type === 'listen')) {
+    errors.match_dest_port = 'A listen event has no port, so this policy would never match. Choose bind.';
   }
   if (!isPolicyAction(draft.action)) errors.action = 'Choose one of the actions before saving.';
   return errors;
@@ -280,6 +283,25 @@ export function needsKillAcknowledgement(draft: Pick<PolicyDraft, 'action' | 'ma
   return draft.action === 'kill' && !policyHasNarrowingMatch(draft);
 }
 
+/**
+ * What a Kill policy on opening files takes away with sudo, null when it leaves sudo alone. sudo, su and passwd open
+ * the password files, and sudo its sudoers files, on every use. A directory, a part of a path or no file at all covers them.
+ */
+export function sudoWarning(
+  draft: Pick<PolicyDraft, 'action' | 'event_types' | 'match_comm' | 'match_filename' | 'match_dest_port' | 'match_dest_ip'> & { match_comm_mode?: CommMatchMode },
+): string | null {
+  if (draft.action !== 'kill' || draft.match_dest_port?.trim() || draft.match_dest_ip?.trim()) return null;
+  if (draft.event_types.length && !draft.event_types.includes('openat')) return null;
+  const comms = matchTerms(draft.match_comm);
+  const mode = draft.match_comm_mode ?? 'substring';
+  if (comms.length && !['sudo', 'su', 'passwd'].some((name) => comms.some((term) => commTermMatches(mode, term, name)))) return null;
+  const files = matchTerms(draft.match_filename);
+  const covers = (paths: readonly string[]) => !files.length || files.some((term) => paths.some((path) => path.includes(term)));
+  if (covers(PASSWORD_FILES)) return 'sudo, su and passwd open the password files on every use, so this policy can end them too. Root can then log in only over SSH. Use Alert, or narrow the policy.';
+  if (covers(['/etc/sudoers', '/etc/sudoers.d/'])) return 'sudo opens /etc/sudoers on every use, so this policy can end it too. Use Alert, or narrow the policy.';
+  return null;
+}
+
 /** Confirmation tier for saving `draft` (typed for an enabled kill policy). */
 export function policySaveTier(draft: Pick<PolicyDraft, 'action' | 'enabled'>): ConfirmTier {
   return tierForPolicySave({ action: draft.action, enabled: draft.enabled });
@@ -299,12 +321,19 @@ function matchesPartOfName(policy: Pick<EnforcementPolicy, 'match_comm' | 'match
   return Boolean(policy.match_comm) && policy.match_comm_mode !== 'exact';
 }
 
+export const NAMED_PROGRAM_NOTE = 'It also refuses to start a program whose file the policy names.';
+
+/** Whether a Kill policy that blocks also refuses to start the named file: it opens files and names one. */
+export function refusesNamedProgram(policy: Pick<EnforcementPolicy, 'event_types' | 'match_filename'>): boolean {
+  return Boolean(policy.match_filename) && (!policy.event_types?.length || policy.event_types.includes('openat'));
+}
+
 /**
  * How an enabled Kill policy acts on its host: BPF-LSM fails the operation first, or it only kills, because the kernel
  * cannot match the policy exactly or the host does not block. null for other policies and when the host does not say.
  */
 export function killBlocking(
-  policy: Pick<EnforcementPolicy, 'id' | 'action' | 'enabled' | 'enforcement_coverage' | 'match_comm' | 'match_comm_mode'>,
+  policy: Pick<EnforcementPolicy, 'id' | 'action' | 'enabled' | 'enforcement_coverage' | 'event_types' | 'match_filename' | 'match_comm' | 'match_comm_mode'>,
   status: TraceStatus | null | undefined,
 ): { label: string; help: string } | null {
   if (!policy.enabled || !isEnforcingAction(policy.action)) return null;
@@ -319,6 +348,7 @@ export function killBlocking(
       ? 'The kernel fails the operations standard coverage matches, links onto a watched path and very long paths before they take effect (BPF-LSM), then the process is killed. The other calls full coverage adds, such as setresuid instead of setuid, are not blocked: the kill follows the call.'
       : 'The kernel fails the matching operation before it takes effect (BPF-LSM), then the process is killed.';
     if (partial) help += ' Blocking applies only to a process whose name equals a term. Another name the policy matches, such as nc.openbsd for the term nc, is only killed, after the operation.';
+    if (refusesNamedProgram(policy)) help += ` ${NAMED_PROGRAM_NOTE}`;
     return { label: full || partial ? 'Blocks or kills' : 'Blocks, then kills', help };
   }
   return {
@@ -370,12 +400,13 @@ export function capturedEventTypes(config: Pick<TraceConfig, 'event_types'>, all
  * Confirmation tier for saving the trace configuration:
  * - disabling tracing while kill policies are enabled leaves enforce
  *   (typed); otherwise disabling tracing needs a simple confirmation;
+ * - capturing less of what an enabled kill policy needs is typed as well;
  * - capturing less (higher minimum severity, fewer event types, filtering the
  *   agent's own events) lowers protection (simple);
  * - anything else needs none.
  */
-export function traceConfigSaveTier(previous: TraceConfig, next: TraceConfig, allEventTypes: readonly string[], enforcing: boolean): ConfirmTier {
-  const tiers: ConfirmTier[] = [];
+export function traceConfigSaveTier(previous: TraceConfig, next: TraceConfig, allEventTypes: readonly string[], enforcing: boolean, killLoses = false): ConfirmTier {
+  const tiers: ConfirmTier[] = killLoses ? [tierFor('leave-enforce')] : [];
   if (previous.enabled && !next.enabled) tiers.push(enforcing ? tierFor('leave-enforce') : tierFor('disable-tracing'));
   if (next.enabled) {
     if (severityRank(next.min_severity || 'info') < severityRank(previous.min_severity || 'info')) {
@@ -390,10 +421,31 @@ export function traceConfigSaveTier(previous: TraceConfig, next: TraceConfig, al
   return strictestTier(...tiers);
 }
 
+/** Enforced by the kernel: the agent's report where the policy carries one, else the choice. */
+export function runsInKernel(policy: Pick<EnforcementPolicy, 'kernel_enforce' | 'enforcement_mode'>): boolean {
+  return policy.kernel_enforce && (policy.enforcement_mode ?? 'kernel') === 'kernel';
+}
+
+/**
+ * Enabled policies that get fewer events, or none, after the change. A policy the kernel enforces keeps
+ * its event types whatever the configuration says.
+ */
+export function policiesLosingEvents<P extends Pick<EnforcementPolicy, 'enabled' | 'kernel_enforce' | 'enforcement_mode' | 'event_types' | 'min_severity'>>(previous: TraceConfig, next: TraceConfig, allEventTypes: readonly string[], policies: readonly P[]): P[] {
+  // Nothing was captured, so there is nothing to lose.
+  if (!previous.enabled) return [];
+  const after = capturedEventTypes(next, allEventTypes);
+  const dropped = [...capturedEventTypes(previous, allEventTypes)].filter((type) => !after.has(type));
+  const floor = severityRank(next.min_severity || 'info');
+  const raised = floor > severityRank(previous.min_severity || 'info');
+  return policies.filter((policy) => policy.enabled && !runsInKernel(policy) &&
+    (!next.enabled || (raised && severityRank(policy.min_severity || 'info') < floor) ||
+      dropped.some((type) => !policy.event_types?.length || policy.event_types.includes(type))));
+}
+
 /** What a trace configuration change stops capturing, for the confirmation text. */
 export function traceConfigLosses(previous: TraceConfig, next: TraceConfig, allEventTypes: readonly string[]): string[] {
   const out: string[] = [];
-  if (previous.enabled && !next.enabled) return ['all runtime events, incidents and policy enforcement on this host'];
+  if (previous.enabled && !next.enabled) return ['all runtime events and incidents on this host, except what a policy with Enforce in the kernel needs'];
   if (severityRank(next.min_severity || 'info') > severityRank(previous.min_severity || 'info')) out.push(`events below ${next.min_severity} severity`);
   const after = capturedEventTypes(next, allEventTypes);
   const dropped = [...capturedEventTypes(previous, allEventTypes)].filter((t) => !after.has(t));

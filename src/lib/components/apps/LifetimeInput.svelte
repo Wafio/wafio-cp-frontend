@@ -14,6 +14,7 @@
     control,
     disabled = false,
     placeholder = 'Not set',
+    emptyUnit = 'min',
     label,
   }: {
     value?: number;
@@ -21,6 +22,8 @@
     control: FieldControl;
     disabled?: boolean;
     placeholder?: string;
+    /** Unit shown while the value is empty. */
+    emptyUnit?: LifetimeUnit;
     /** Field label, used to name the unit select. */
     label: string;
   } = $props();
@@ -34,7 +37,7 @@
 
   const start = untrack(() => lifetimeParts(value));
   let amount = $state(start.amount);
-  let unit = $state<LifetimeUnit>(start.unit);
+  let unit = $state<LifetimeUnit>(untrack(() => (start.amount ? start.unit : emptyUnit)));
   // Last value this component emitted: an external change (reset, reload) rewrites the text; the person's own typing is left alone.
   let emitted: number | undefined = untrack(() => value);
 
@@ -45,7 +48,7 @@
     if (Number.isNaN(next)) return;
     const parts = lifetimeParts(next);
     amount = parts.amount;
-    unit = parts.unit;
+    unit = parts.amount ? parts.unit : emptyUnit;
   });
 
   function emit(next: number) {

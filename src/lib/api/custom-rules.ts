@@ -15,6 +15,8 @@ export interface CustomRuleCondition {
 
 export interface CustomRuleTuningEffect {
   skip_semantic?: string[]; // engine names or "*"
+  /** Engines that do not read the value of the fields in `target.components`. Excludes the other keys. No "*". */
+  skip_semantic_in_target?: string[];
   /** A stored `crs_only` or `semantic_only` (version 1) is read as `default`; the editor never writes them. */
   scan_mode?: 'default' | 'both' | 'disabled' | 'semantic_only' | 'crs_only';
   /** `log`: a detection that would block is recorded as LOG and the request goes on. */
@@ -28,7 +30,7 @@ export interface CustomRuleTuningEffect {
 
 export interface CustomRuleTuning {
   scope: { logic: 'and' | 'or'; conditions: CustomRuleCondition[] };
-  /** The effect always applies to the whole request. */
+  /** Read only with `effect.skip_semantic_in_target`; otherwise the effect covers the whole request. */
   target: { components: string[]; match: 'exact' | 'prefix' | 'regex' | 'any' };
   effect: CustomRuleTuningEffect;
 }
@@ -50,6 +52,7 @@ export interface CustomRuleDryRunResult {
   matched: boolean;
   action: string;
   trace?: string[];
+  uncertain?: boolean; // the agent may skip a condition the server read
 }
 
 export type CustomRuleMode = 'gui' | 'script' | 'tuning';
@@ -75,6 +78,14 @@ export interface CustomRule {
    * Agents drop such a rule at bundle load.
    */
   regex_error?: string;
+  /**
+   * Computed per response: which condition has a field, operator or transform
+   * name that agents do not know; "" or absent when none. A save that sends the
+   * conditions corrects an operator or transform that differs in case or spaces.
+   */
+  spelling_error?: string;
+  /** Update answer only: the operator and transform names the save corrected. */
+  spelling_corrected?: string;
   /** Update answer only: which conditions lost each_value because the request did not send it. */
   each_value_note?: string;
 }

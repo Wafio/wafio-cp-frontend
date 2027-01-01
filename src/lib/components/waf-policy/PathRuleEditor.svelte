@@ -23,6 +23,7 @@
   import SecretInput from './SecretInput.svelte';
   import { isHiddenSecret } from '#lib/secret-redaction.js';
   import type { ConfigSecretFlags } from '#lib/api.js';
+  import { formatBytes } from '#lib/format.js';
   import { PATH_INSPECTION_OFF, PATH_INSPECTION_OFF_ALERT } from '#lib/inspection.js';
   import ByteSizeInput from './ByteSizeInput.svelte';
   import {
@@ -37,6 +38,7 @@
     ENGINE_ACTIONS,
     effectiveCaseInsensitive,
     restrictsAccess,
+    exemptsByEnding,
     tuningSkipsAll,
     type FieldAction,
     type FieldSource,
@@ -190,7 +192,7 @@
                 {/snippet}
               </Field>
             </div>
-            <PathMatchPreview path={edit.path} match={edit.match} {caseInsensitive} restrictive={restrictsAccess(edit)} />
+            <PathMatchPreview path={edit.path} match={edit.match} {caseInsensitive} restrictive={restrictsAccess(edit)} matchScript={edit.matchScript} />
             <div class="wp-grid">
               <Switch checked={caseInsensitive} id={id('caseInsensitive')} disabled={readonly} label="Ignore case"
                 hint={edit.caseInsensitive === null
@@ -218,10 +220,18 @@
             {/if}
             <PathEngineSwitches rule={edit} {policy} {readonly} />
             <h4 class="wp-subhead">Detection tuning</h4>
-            <p class="wp-note">Log only for this path, or skip engines for every request on it. The choices above are the clearer way to turn one engine off. Skipping every engine turns inspection off for this path.</p>
+            <p class="wp-note">Skip engines for named body fields of the requests on this path, or for whole requests, or only log them. The choices above are the clearer way to turn one engine off. Skipping every engine turns inspection off for this path.</p>
             {#if err('tuning')}<Alert tone="error" compact>{err('tuning')}</Alert>{/if}
             {#if !edit.inspectionOff && tuningSkipsAll(edit.tuning)}<Alert tone="warning" compact>{PATH_INSPECTION_OFF_ALERT}</Alert>{/if}
-            <PathTuningSection bind:tuning={edit.tuning} disabled={edit.inspectionOff || readonly} />
+            <PathTuningSection bind:tuning={edit.tuning} path={edit.path} disabled={edit.inspectionOff || readonly} />
+            {#if exemptsByEnding(edit)}
+              <h4 class="wp-subhead">Exemption by file ending</h4>
+              <Switch bind:checked={edit.matchScript} id={id('matchScript')} disabled={readonly} label="Also require the script that runs to have this ending"
+                hint="For FastCGI applications such as PHP sites, where /x.css and /index.php/x.css run index.php: there the exemption then covers only scripts with this ending. HTTP backends are not affected. Needs WAF agent 2.4.0." />
+              {#if !edit.matchScript}
+                <Alert tone="warning" compact>On a FastCGI application, this rule also covers a request that ends like this and runs index.php.</Alert>
+              {/if}
+            {/if}
           </div>
         {:else if active === 'sensitivity'}
           <div class="wp-pr-panel">
@@ -253,8 +263,9 @@
                             bind:value={() => choice, (chosen) => setPathSensitivity(edit, policy, meta, chosen)}
                             disabled={readonly || edit.inspectionOff}
                           />
-                          {#if choice === 'policy'}<span class="wp-pr-held">Policy: {policyLevel === 'custom' ? `block ${g.block ?? meta.defaultBlock}, soft ${g.soft ?? meta.defaultSoft}` : SENSITIVITY_LEVELS.find((l) => l.value === policyLevel)?.label}{g.enabled ? '' : ' (engine off)'}</span>
-                          {:else if choice === 'custom' && ov}<span class="wp-pr-held">Custom: block {ov.block ?? meta.defaultBlock}, soft {ov.soft ?? meta.defaultSoft}</span>{/if}
+                          {#if choice === 'policy'}<span class="wp-pr-held">Policy: {policyLevel === 'custom' ? `block ${g.block ?? 'engine value'}, soft ${g.soft ?? 'engine value'}` : policyLevel === 'own' ? 'engine values' : SENSITIVITY_LEVELS.find((l) => l.value === policyLevel)?.label}{g.enabled ? '' : ' (engine off)'}</span>
+                          {:else if choice === 'custom' && ov}<span class="wp-pr-held">Custom: block {ov.block ?? 'engine value'}, soft {ov.soft ?? 'engine value'}</span>
+                          {:else if choice === 'own'}<span class="wp-pr-held">Engine values</span>{/if}
                         {/if}
                       </td>
                     </tr>
@@ -284,8 +295,8 @@
                           {#each ['block', 'soft'] as const as prop (prop)}
                             <td>
                               <DecimalInput id={id(`semanticOverride.${meta.key}.${prop}`)} disabled={readonly || edit.inspectionOff}
-                                bind:value={() => (ov ? ov[prop] : (g[prop] ?? (prop === 'block' ? meta.defaultBlock : meta.defaultSoft))), (value) => setOwnNumber(meta.key, prop, value)}
-                                placeholder={String(prop === 'block' ? meta.defaultBlock : meta.defaultSoft)}
+                                bind:value={() => (ov ? ov[prop] : g[prop]), (value) => setOwnNumber(meta.key, prop, value)}
+                                placeholder="engine value"
                                 aria-label="{meta.label} {prop} value" aria-invalid={err(`semanticOverride.${meta.key}.${prop}`) ? 'true' : undefined} />
                               {#if err(`semanticOverride.${meta.key}.${prop}`)}<span class="wp-cell-error">{err(`semanticOverride.${meta.key}.${prop}`)}</span>{/if}
                             </td>
@@ -320,21 +331,34 @@
                 <Field label="Status code" hint="400–599." error={err('block.status')} id={id('block.status')} required>
                   {#snippet children(c)}<input {...c} type="number" min="400" max="599" step="1" bind:value={hb.status} disabled={readonly} />{/snippet}
                 </Field>
-                <Field label="Reason" hint="Recorded in the logs (up to 200 characters)." error={err('block.message')} id={id('block.message')} optional>
+                <Field label="Reason" hint="Shown to the visitor on the block page, and recorded with the decision. Up to 200 bytes." error={err('block.message')} id={id('block.message')} optional>
                   {#snippet children(c)}<input {...c} type="text" maxlength="200" bind:value={hb.message} disabled={readonly} />{/snippet}
                 </Field>
               </div>
             {/if}
+            {#if edit.ipRules || edit.block}
+              <Switch bind:checked={edit.accessBelow} id={id('accessBelow')} disabled={readonly} label="Also hold on longer paths with their own rule path"
+                hint="Off, these access rules stop wherever a more specific rule path matches, even one that only sets a limit. On, they hold there too, unless that rule path has access rules of its own or is kept open. Needs WAF agent 2.4.0." />
+              {#if !edit.accessBelow}
+                <Alert tone="warning" compact>A more specific rule path under this one is open to everyone unless it repeats these access rules.</Alert>
+              {/if}
+            {/if}
+            <h4 class="wp-subhead">Open on purpose</h4>
+            <Switch bind:checked={edit.accessOpen} id={id('accessOpen')} disabled={readonly} label="Keep this path open under a restricted path"
+              hint="Access rules of shorter rule paths do not hold here, for example for a health check or a webhook below a blocked path." />
           </div>
         {:else if active === 'limits'}
           <div class="wp-pr-panel">
-            <Field label="Body size limit for this path" hint="Overrides the global request body limit, e.g. larger for an upload endpoint. Empty or 0 = use the global limit." error={err('bodySizeLimit')} id={id('bodySizeLimit')} optional>
-              {#snippet children(c)}<ByteSizeInput {...c} bind:value={edit.bodySizeLimit} emptyLabel="Global limit" disabled={readonly} />{/snippet}
+            <Field label="Body size limit for this path" hint="Smaller than the request body limit of the policy, which is checked first and holds here too. Empty or 0 = only that one." error={err('bodySizeLimit')} id={id('bodySizeLimit')} optional>
+              {#snippet children(c)}<ByteSizeInput {...c} bind:value={edit.bodySizeLimit} emptyLabel="Policy limit" disabled={readonly} />{/snippet}
             </Field>
+            {#if edit.bodySizeLimit && policy.bodyLimit && edit.bodySizeLimit > policy.bodyLimit}
+              <Alert tone="warning" compact>The policy already refuses bodies over {formatBytes(policy.bodyLimit)}, so this limit has no effect. For larger uploads raise the request body limit under Uploads.</Alert>
+            {/if}
             <h4 class="wp-subhead">Rate limit</h4>
             <Switch checked={edit.rateLimit !== null} id={id('rateLimitEnabled')} disabled={readonly} label="Rate limit this path per client IP"
               hint="A fixed window for this path only; exceeding it returns 429."
-              onchange={(on) => (edit.rateLimit = on ? { maxRequests: 10, windowSec: 60 } : null)} />
+              onchange={(on) => (edit.rateLimit = on ? { maxRequests: 10, windowSec: 60, ipv6Network: true } : null)} />
             {#if edit.rateLimit}
               {@const rl = edit.rateLimit}
               <div class="wp-grid">
@@ -345,6 +369,10 @@
                   {#snippet children(c)}<input {...c} type="number" min="1" max="86400" step="1" bind:value={rl.windowSec} disabled={readonly} />{/snippet}
                 </Field>
               </div>
+              <Switch bind:checked={rl.ipv6Network} id={id('rateLimit.ipv6Network')} disabled={readonly} label="Count an IPv6 client by its /64 network" hint="Off, each full IPv6 address is a client of its own, and one connection has very many of them. Needs WAF agent 2.4.0." />
+              {#if !rl.ipv6Network}
+                <Alert tone="warning" compact message="An IPv6 client can change its address inside its /64 network and start a new count. Turn this on to count the network." />
+              {/if}
             {/if}
           </div>
         {:else if active === 'login'}
@@ -366,14 +394,14 @@
                 <Field label="Window (seconds)" error={err('loginProtection.windowSec')} id={id('loginProtection.windowSec')} required>
                   {#snippet children(c)}<input {...c} type="number" min="1" step="1" bind:value={lp.windowSec} disabled={readonly} />{/snippet}
                 </Field>
-                <Field label="Lockout (seconds)" error={err('loginProtection.lockoutSec')} id={id('loginProtection.lockoutSec')} required>
+                <Field label="Lockout (seconds)" hint="The client is refused at least until the window ends, also with a shorter lockout." error={err('loginProtection.lockoutSec')} id={id('loginProtection.lockoutSec')} required>
                   {#snippet children(c)}<input {...c} type="number" min="0" step="1" bind:value={lp.lockoutSec} disabled={readonly} />{/snippet}
                 </Field>
               </div>
               <fieldset class="wp-pr-fieldset">
                 <legend>Count attempts by</legend>
-                <Switch bind:checked={lp.byIp} id={id('loginProtection.byIp')} disabled={readonly} label="Client IP" hint="X-Forwarded-For / X-Real-IP aware; falls back to the connection address." />
-                <Switch bind:checked={lp.byUserAgent} id={id('loginProtection.byUserAgent')} disabled={readonly} label="User-Agent" />
+                <Switch bind:checked={lp.byIp} id={id('loginProtection.byIp')} disabled={readonly} label="Client IP" hint="The connection address, or the one a trusted proxy names when the application has Trust X-Forwarded-For and X-Real-IP on. Behind a proxy without it, all visitors share one count." />
+                <Switch bind:checked={lp.byUserAgent} id={id('loginProtection.byUserAgent')} disabled={readonly} label="User-Agent" hint="As the only thing counted, a few login attempts, successful ones included, lock out every visitor with the same browser." />
                 {#if err('loginProtection.byIp')}<Alert tone="error" compact>{err('loginProtection.byIp')}</Alert>{/if}
               </fieldset>
               <Field label="Identifier field" hint="Also count by this field, read from the query string and form, JSON or multipart body, e.g. username or user.email. Attempts without it count against the client IP; page loads (GET without a body or the field) are not counted." id={id('loginProtection.identifierField')} optional>
@@ -391,7 +419,7 @@
           <div class="wp-pr-panel">
             <h4 class="wp-subhead">Request fields</h4>
             <p class="wp-note">Hide a field in logs, or decrypt or encrypt it on its way to the app (AES-256-GCM).</p>
-            <p class="wp-note">Field name: a JSON dot path such as user.email or employees.photo (arrays are covered element by element, at any level). For form and multipart bodies, the name as sent (photos[]) or the same dot path (employees.photo matches employees[0][photo], employees[1][photo] …). Source is matched on the request's Content-Type; bodies of any other type (application/vnd.api+json, text/plain …) are not changed.</p>
+            <p class="wp-note">Field name: a JSON dot path such as user.email or employees.photo (arrays are covered element by element, at any level). For form and multipart bodies, the name as sent (photos[]) or the same dot path (employees.photo matches employees[0][photo], employees[1][photo] …). Source is matched on the request's Content-Type; bodies of any other type (application/vnd.api+json, text/plain …) are not changed. An encrypt rule without a source that has Refuse a request whose field cannot be encrypted on refuses them.</p>
             {#each edit.fieldRules as fr, index (index)}
               <div class="wp-pr-card">
                 <div class="wp-grid-3">
@@ -415,6 +443,13 @@
                     {#snippet children(c)}<SecretInput {...c} label="AES key" generate maxlength={64} bind:value={fr.aesKey} disabled={readonly} hidden={aesHidden(fr.aesKey)} />{/snippet}
                   </Field>
                 {/if}
+                {#if fr.action === 'encrypt_aes'}
+                  <Switch bind:checked={fr.refuseOnFailure} id={id(`fieldRules.${index}.refuseOnFailure`)} disabled={readonly} label="Refuse a request whose field cannot be encrypted"
+                    hint="Without a source, every body the agent cannot read is refused, also one of another type than JSON, form or multipart. With a source, only unreadable bodies of that source or without a content type, and JSON or a form that holds the field under another content type. Unreadable means, for example, compressed, broken or too large. If the application treats /Login like /login, turn on Ignore case above. In Monitor mode it is recorded and forwarded. Needs WAF agent 2.4.0." />
+                  {#if !fr.refuseOnFailure}
+                    <Alert tone="warning" compact>A request whose field cannot be encrypted reaches the application with the plain value.</Alert>
+                  {/if}
+                {/if}
                 <div class="wp-row-between">
                   <fieldset class="wp-pr-fieldset wp-pr-methods">
                     <legend>Methods <small>none = all</small></legend>
@@ -426,7 +461,7 @@
                 </div>
               </div>
             {/each}
-            <div><Button variant="secondary" size="sm" disabled={readonly} onclick={() => edit.fieldRules.push({ field: '', source: 'any', action: 'mask', aesKey: '', methods: [] })}>Add field rule</Button></div>
+            <div><Button variant="secondary" size="sm" disabled={readonly} onclick={() => edit.fieldRules.push({ field: '', source: 'any', action: 'mask', aesKey: '', methods: [], refuseOnFailure: true })}>Add field rule</Button></div>
 
             <h4 class="wp-subhead">Response decryption</h4>
             <p class="wp-note">For data an “Encrypt before forwarding” field rule stored encrypted: the WAF decrypts it in the response so the client sees plain text. Paste that rule's key; a new key cannot decrypt anything.</p>

@@ -1,6 +1,6 @@
 // What each detection engine does: the stored key, the policy table, the per-path inherit / block / log only / off
 // choice, the counts and the warnings. The keys are copied from the agent source (wafio-agent-waf):
-// crates/engine-rules/src/config.rs (SemanticPoliciesConfig::engine_policies and PATH_SEMANTIC_OVERRIDE_KEYS, 20 keys with
+// crates/engine-rules/src/config/policies.rs (SemanticPoliciesConfig::engine_policies) and path_exception.rs (PATH_SEMANTIC_OVERRIDE_KEYS, 20 keys with
 // a `disabled` flag and an `action`; the last four take only those two). The Log only action has its own file,
 // engine-log-only.test.ts.
 import './support/runes';
@@ -92,8 +92,8 @@ describe('the engines that have a switch', () => {
   test('the line under an engine that is off is one sentence; anomalies and prompt injection say what else happens', () => {
     const only = (key: string) => engineOffNote(SEMANTIC_ENGINES.find((meta) => meta.key === key)!);
     expect(only('sql')).toBe('Requests are not checked for this.');
-    expect(only('anomaly')).toBe('Scanner User-Agents are no longer blocked, and the list of known query parameters keeps learning.');
-    expect(only('prompt_injection')).toBe('Chat paths of language models are no longer blocked.');
+    expect(only('anomaly')).toBe('Scanner User-Agents are no longer blocked here, only by Bad bots under Monitoring, and the list of known query parameters keeps learning.');
+    expect(only('prompt_injection')).toBe('Instructions aimed at a language model are no longer blocked or logged.');
     for (const meta of SEMANTIC_ENGINES) expect(engineOffNote(meta).match(/\./g)?.length).toBe(1);
   });
 });
@@ -370,8 +370,8 @@ describe('what the editor renders', () => {
   test('anomalies and prompt injection say what else happens while they are off', async () => {
     const html = await render(EngineTable, { form: WafPolicyForm.fromRules({ semantic_policies: { anomaly: { disabled: true }, prompt_injection: { disabled: true }, header_injection: { disabled: true } } }) });
     expect(html).toContain('3 engines are off: Header and line-break injection, Prompt injection, Anomalies and scanners.');
-    expect(html.match(/Scanner User-Agents are no longer blocked, and the list of known query parameters keeps learning\./g)?.length).toBe(1);
-    expect(html.match(/Chat paths of language models are no longer blocked\./g)?.length).toBe(1);
+    expect(html.match(/Scanner User-Agents are no longer blocked here, only by Bad bots under Monitoring, and the list of known query parameters keeps learning\./g)?.length).toBe(1);
+    expect(html.match(/Instructions aimed at a language model are no longer blocked or logged\./g)?.length).toBe(1);
   });
 
   test('a read-only editor disables every choice', async () => {

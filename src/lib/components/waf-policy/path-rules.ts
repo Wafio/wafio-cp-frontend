@@ -1,12 +1,14 @@
+import { isFileEnding } from '../rules/path-pattern';
 import { INSPECTION_KEYS, inspectionFlagsToSave, inspectionOffFromFlags } from '../../inspection';
-import { effectLogsOnly, type PathTuningForm, type SemanticPolicy, serializeSemanticPolicy } from '../../waf-config';
+import { effectLogsOnly, type PathTuningForm, type SemanticPolicy, serializeSemanticPolicy, targetParts } from '../../waf-config';
 import type { FieldAction, FieldSource, Json, PathMatch, PathRuleDraft, SemanticOverrideDraft } from './draft';
 import { PATH_OVERRIDE_ENGINES } from './engines';
-import { entryIsOff, joinLines, n, num, obj, oneOf, splitLines, storedAction, str, stringList, withEngineAction, withoutKeys } from './helpers';
+import { entryIsOff, joinLines, n, num, obj, oneOf, positive, splitLines, storedAction, str, stringList, withEngineAction, withoutKeys } from './helpers';
 
 export function emptyTuning(): PathTuningForm {
   return {
-    effect: { skip_semantic: [], logOnly: false }
+    effect: { skip_semantic: [], logOnly: false },
+    storedParts: [],
   };
 }
 
@@ -22,6 +24,9 @@ export function newPathRule(): PathRuleDraft {
     semanticOverride: {},
     ipRules: null,
     block: null,
+    accessBelow: true,
+    matchScript: true,
+    accessOpen: false,
     rateLimit: null,
     bodySizeLimit: null,
     loginProtection: null,
@@ -34,7 +39,11 @@ export function newPathRule(): PathRuleDraft {
 
 export function tuningFromRaw(raw: unknown): PathTuningForm {
   const effect = obj(obj(raw).effect);
-  return { effect: { skip_semantic: stringList(effect.skip_semantic), logOnly: effectLogsOnly(effect) } };
+  const inTarget = stringList(effect.skip_semantic_in_target);
+  if (inTarget.length) {
+    return { target: 'fields', fields: stringList(obj(obj(raw).target).components), effect: { skip_semantic: inTarget, logOnly: false }, storedParts: [] };
+  }
+  return { effect: { skip_semantic: stringList(effect.skip_semantic), logOnly: effectLogsOnly(effect) }, storedParts: targetParts(obj(raw).target) };
 }
 
 export function tuningLogsOnly(t: PathTuningForm | null | undefined): boolean {
@@ -51,16 +60,20 @@ export function tuningSkipsAll(t: PathTuningForm | null | undefined): boolean {
 }
 
 export function tuningHasEffect(t: PathTuningForm | null | undefined): boolean {
+  if (t?.target === 'fields') return tuningSkipCount(t) > 0 && (t.fields?.length ?? 0) > 0;
   return tuningSkipCount(t) > 0 || tuningLogsOnly(t);
 }
 
 /**
- * Backend contract: undefined when the effect is empty; the target is always
- * the whole request (`target: null`). Never emits scan_mode (the path's
+ * Backend contract: undefined when the effect is empty; a whole-request effect
+ * has `target: null`. Never emits scan_mode (the path's
  * inspection switch owns it; the server rejects it).
  */
 export function tuningToJson(t: PathTuningForm | null | undefined): Json | undefined {
   if (!t || !tuningHasEffect(t)) return undefined;
+  if (t.target === 'fields') {
+    return { target: { components: [...t.fields], match: 'exact' }, effect: { skip_semantic_in_target: t.effect.skip_semantic.filter((e) => e !== '*') } };
+  }
   const effect: Json = {};
   if (t.effect.skip_semantic.length) effect.skip_semantic = [...t.effect.skip_semantic];
   if (tuningLogsOnly(t)) effect.action = 'log';
@@ -68,7 +81,7 @@ export function tuningToJson(t: PathTuningForm | null | undefined): Json | undef
 }
 
 type RestrictsFields = 'block' | 'ipRules' | 'rateLimit' | 'bodySizeLimit' | 'loginProtection' | 'inspectionOff' |
-  'semanticOverride' | 'raw' | 'tuning' | 'fieldRules';
+  'semanticOverride' | 'raw' | 'tuning' | 'fieldRules' | 'accessOpen';
 
 /**
  * Mirrors engine PathExceptionConfig.restrictsAccess: the rule only blocks,
@@ -80,8 +93,31 @@ export function restrictsAccess(rule: Pick<PathRuleDraft, RestrictsFields>): boo
   const limits = !!rule.rateLimit || !!rule.loginProtection || (typeof rule.bodySizeLimit === 'number' && rule.bodySizeLimit > 0);
   const exempts = rule.inspectionOff || Object.keys(rule.semanticOverride).length > 0 ||
     tuningHasEffect(rule.tuning) ||
-    rule.fieldRules.length > 0;
+    rule.fieldRules.length > 0 || rule.accessOpen;
   return limits && !exempts;
+}
+
+/** A rule that turns inspection or an engine off for paths with a file ending, and restricts no access. */
+export function exemptsByEnding(rule: Pick<PathRuleDraft, RestrictsFields | 'path' | 'match'>): boolean {
+  if (rule.block || rule.ipRules || !isFileEnding(rule.path, rule.match)) return false;
+  return rule.inspectionOff || Object.keys(rule.semanticOverride).length > 0 || tuningHasEffect(rule.tuning);
+}
+
+/** Active rules that exempt by file ending without looking at the script that runs. */
+export function endingsWithoutScript(rules: PathRuleDraft[]): PathRuleDraft[] {
+  return rules.filter((rule) => rule.active && !rule.matchScript && exemptsByEnding(rule));
+}
+
+/** Active rules whose block or IP rules stop where a longer matching rule path begins. */
+export function accessStopsAtLongerPaths(rules: PathRuleDraft[]): PathRuleDraft[] {
+  const active = rules.filter((rule) => rule.active);
+  return active.length < 2 ? [] : active.filter((rule) => (rule.ipRules || rule.block) && !rule.accessBelow);
+}
+
+/** Active rules whose access rules hold on longer paths only with an agent that knows the choice. */
+export function accessHeldAtLongerPaths(rules: PathRuleDraft[]): PathRuleDraft[] {
+  const active = rules.filter((rule) => rule.active);
+  return active.length < 2 ? [] : active.filter((rule) => (rule.ipRules || rule.block) && rule.accessBelow);
 }
 
 /** Mirrors engine PathExceptionConfig.CaseInsensitiveMatch. */
@@ -91,7 +127,7 @@ export function effectiveCaseInsensitive(rule: Pick<PathRuleDraft, 'caseInsensit
 
 const PATH_RULE_KEYS = [
   'path', 'match', 'case_insensitive', 'disabled', ...INSPECTION_KEYS, 'comment',
-  'semantic_override', 'rule_override', 'ip_rules', 'block', 'rate_limit', 'body_size_limit',
+  'semantic_override', 'rule_override', 'ip_rules', 'block', 'access_below', 'access_open', 'match_script', 'rate_limit', 'body_size_limit',
   'login_protection', 'field_rules', 'response_decrypt_aes', 'response_field_rules', 'tuning'
 ];
 
@@ -107,7 +143,7 @@ export function pathRuleFromRaw(raw: Json): PathRuleDraft {
     const c = cat as Json;
     const entry: SemanticOverrideDraft = meta.switchOnly
       ? { disabled: entryIsOff(c, meta.key), block: null, soft: null }
-      : { disabled: entryIsOff(c, meta.key), block: num(c.block_threshold, meta.defaultBlock), soft: num(c.soft_threshold, meta.defaultSoft) };
+      : { disabled: entryIsOff(c, meta.key), block: positive(c.block_threshold), soft: positive(c.soft_threshold) };
     const action = storedAction(c.action);
     if (action) entry.action = action;
     semanticOverride[meta.key] = entry;
@@ -116,7 +152,7 @@ export function pathRuleFromRaw(raw: Json): PathRuleDraft {
   const block = raw.block && typeof raw.block === 'object' ? obj(raw.block) : null;
   const rate = raw.rate_limit && typeof raw.rate_limit === 'object' ? obj(raw.rate_limit) : null;
   const lp = raw.login_protection && typeof raw.login_protection === 'object' ? obj(raw.login_protection) : null;
-  return {
+  const draft: PathRuleDraft = {
     raw,
     path: str(raw.path),
     match: oneOf<PathMatch>(raw.match, ['prefix', 'exact', 'regex'], 'prefix'),
@@ -127,14 +163,18 @@ export function pathRuleFromRaw(raw: Json): PathRuleDraft {
     semanticOverride,
     ipRules: ip ? { mode: oneOf(ip.mode, ['allowlist', 'blocklist'] as const, 'allowlist'), ips: joinLines(ip.ips) } : null,
     block: block ? { status: num(block.status, 403) || 403, message: str(block.message) } : null,
-    rateLimit: rate ? { maxRequests: num(rate.max_requests, 10) || 10, windowSec: num(rate.window_sec, 60) || 60 } : null,
+    // A stored rule that restricts access and names no reach keeps the old one; a first restriction gets the new one.
+    accessBelow: raw.access_below === true || !(ip || block),
+    accessOpen: raw.access_open === true,
+    matchScript: raw.match_script === true,
+    rateLimit: rate ? { maxRequests: num(rate.max_requests, 10) || 10, windowSec: num(rate.window_sec, 60) || 60, ipv6Network: rate.ipv6_network === true } : null,
     bodySizeLimit: typeof raw.body_size_limit === 'number' && raw.body_size_limit > 0 ? raw.body_size_limit : null,
     loginProtection: lp
       ? {
           enabled: lp.enabled === true,
           maxAttempts: num(lp.max_attempts, 3),
           windowSec: num(lp.window_sec, 60),
-          lockoutSec: num(lp.lockout_sec, 300),
+          lockoutSec: num(lp.lockout_sec, 0),
           byIp: typeof lp.by_ip === 'boolean' ? lp.by_ip : lp.by_user_agent !== true && !lp.identifier_field,
           byUserAgent: lp.by_user_agent === true,
           identifierField: str(lp.identifier_field),
@@ -151,7 +191,8 @@ export function pathRuleFromRaw(raw: Json): PathRuleDraft {
             source: oneOf<FieldSource>(source === 'json' ? 'body.json' : source, ['any', 'body.json', 'urlencoded', 'multipart', 'form', 'query', 'header'], 'any'),
             action: oneOf<FieldAction>(fr.action, ['mask', 'encrypt_aes', 'decrypt_aes'], 'mask'),
             aesKey: str(fr.aes_key),
-            methods: stringList(fr.methods)
+            methods: stringList(fr.methods),
+            refuseOnFailure: fr.action !== 'encrypt_aes' || fr.on_failure === 'refuse'
           };
         })
       : [],
@@ -161,6 +202,9 @@ export function pathRuleFromRaw(raw: Json): PathRuleDraft {
       : [],
     tuning: tuningFromRaw(raw.tuning)
   };
+  // As for accessBelow: a stored exemption by ending keeps the old reach, a first one gets the new one.
+  draft.matchScript ||= !exemptsByEnding(draft);
+  return draft;
 }
 
 export function pathRuleToJson(rule: PathRuleDraft): Json {
@@ -186,7 +230,7 @@ export function pathRuleToJson(rule: PathRuleDraft): Json {
       continue;
     }
     semanticOverride[meta.key] = withEngineAction(
-      serializeSemanticPolicy(withoutKeys(obj(rawSem[meta.key]), ['base_score']) as SemanticPolicy, n(ov.block, meta.defaultBlock), n(ov.soft, meta.defaultSoft), ov.disabled),
+      serializeSemanticPolicy(withoutKeys(obj(rawSem[meta.key]), ['base_score']) as SemanticPolicy, ov.block, ov.soft, ov.disabled),
       action
     );
   }
@@ -199,8 +243,13 @@ export function pathRuleToJson(rule: PathRuleDraft): Json {
     else delete block.message;
     out.block = block;
   }
+  if ((rule.ipRules || rule.block) && (rule.accessBelow || 'access_below' in raw)) out.access_below = rule.accessBelow;
+  if (rule.accessOpen) out.access_open = true;
+  if (exemptsByEnding(rule) && (rule.matchScript || 'match_script' in raw)) out.match_script = rule.matchScript;
   if (rule.rateLimit) {
-    out.rate_limit = { ...obj(raw.rate_limit), max_requests: n(rule.rateLimit.maxRequests, 0), window_sec: n(rule.rateLimit.windowSec, 0) };
+    const stored = obj(raw.rate_limit);
+    out.rate_limit = { ...stored, max_requests: n(rule.rateLimit.maxRequests, 0), window_sec: n(rule.rateLimit.windowSec, 0) };
+    if (rule.rateLimit.ipv6Network || 'ipv6_network' in stored) (out.rate_limit as Json).ipv6_network = rule.rateLimit.ipv6Network;
   }
   if (rule.bodySizeLimit && rule.bodySizeLimit > 0) out.body_size_limit = rule.bodySizeLimit;
   if (rule.loginProtection) {
@@ -226,7 +275,8 @@ export function pathRuleToJson(rule: PathRuleDraft): Json {
       source: fr.source,
       action: fr.action,
       ...(fr.aesKey.trim() ? { aes_key: fr.aesKey.trim() } : {}),
-      ...(fr.methods.length ? { methods: [...fr.methods] } : {})
+      ...(fr.methods.length ? { methods: [...fr.methods] } : {}),
+      ...(fr.action === 'encrypt_aes' && fr.refuseOnFailure ? { on_failure: 'refuse' } : {})
     }));
   }
   if (rule.responseDecryptAes.trim()) out.response_decrypt_aes = rule.responseDecryptAes.trim();

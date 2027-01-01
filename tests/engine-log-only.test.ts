@@ -1,7 +1,7 @@
 // The Log only action of an engine: the stored `action` key on semantic_policies.<key> and on a path's
 // semantic_override.<key>, the choices, the summaries and the decisions that name the engines that held a block back.
 // The contract is the one of the control plane (wafio-cp-backend, api/openapi.yaml WafRulesSemanticPolicy) and the
-// Rust agent (wafio-agent-waf, crates/engine-rules/src/config.rs): `action` is "block" or "log", absent means block,
+// Rust agent (wafio-agent-waf, crates/engine-rules/src/config/policies.rs): `action` is "block" or "log", absent means block,
 // `disabled` wins over it, a path entry without `action` inherits the policy's, and a decision lists the keys whose block
 // was held back as `engines_log_only`, taken from the `engine_log_only:<key>` marks of its coverage text.
 import './support/runes';
@@ -95,7 +95,7 @@ describe('the policy action', () => {
 
   test('a document that never named an action has none after a save, in the default document and in a version 1 document', () => {
     for (const rules of [{}, goDefaultRules(), v1DefaultRules()]) {
-      const saved = sp(saveRules(draftFromRules(rules), rules));
+      const saved = sp(saveRules(draftFromRules(rules), rules)) ?? {};
       for (const key of KEYS) expect(saved[key] ?? {}).not.toHaveProperty('action');
     }
   });
@@ -143,7 +143,7 @@ describe('the policy action', () => {
     const session = draftFromRules({});
     setEngineAction('xss', session.semantic.xss, 'log');
     setEngineAction('xss', session.semantic.xss, 'off');
-    expect(sp(saveRules(session)).xss).toEqual({ disabled: true, block_threshold: 3.8, soft_threshold: 2.2 });
+    expect(sp(saveRules(session)).xss).toEqual({ disabled: true });
   });
 
   test('the keys that take only a switch carry the action and nothing else', () => {
@@ -361,6 +361,7 @@ describe('what the editor renders', () => {
 
   test('the rule paths list names the engines a path holds on Log only', async () => {
     const form = WafPolicyForm.fromRules({
+      semantic_policies: { sql: { block_threshold: 4, soft_threshold: 2.5 } },
       path_exceptions: [
         { path: '/a', match: 'prefix', semantic_override: { sql: { disabled: false, action: 'log', block_threshold: 4, soft_threshold: 2.5 } } },
         { path: '/b', match: 'exact' }
@@ -457,18 +458,16 @@ describe('the decisions', () => {
 
 describe('against the agent source, when its checkout is next to this repository', () => {
   const root = process.env.WAFIO_AGENT_DIR ?? new URL('../../wafio-agent-waf', import.meta.url).pathname;
-  const config = `${root}/crates/engine-rules/src/config.rs`;
-  const decisionSource = `${root}/crates/proxy/src/decision.rs`;
-  const present = existsSync(config) && existsSync(decisionSource);
+  const read = (file: string) => readFileSync(`${root}/crates/${file}`, 'utf8');
 
-  test.skipIf(!present)('the action values and the coverage mark are the ones the agent reads and writes', () => {
-    const source = readFileSync(config, 'utf8');
+  // Skipped only without a checkout: a file that has moved fails the test.
+  test.skipIf(!process.env.WAFIO_AGENT_DIR && !existsSync(root))('the action values and the coverage mark are the ones the agent reads and writes', () => {
+    const source = read('engine-rules/src/config/policies.rs');
     expect(source).toContain('pub const ENGINE_ACTION_LOG: &str = "log";');
     expect(source).toContain('pub const ENGINE_ACTION_BLOCK: &str = "block";');
-    const proxy = readFileSync(decisionSource, 'utf8');
-    expect(proxy).toContain('("engine_log_only:", &verdict.engines_log_only)');
+    expect(read('proxy/src/decision.rs')).toContain('("engine_log_only:", &verdict.engines_log_only)');
     // The key list of a path override is the twenty keys of the dashboard.
-    const list = source.slice(source.indexOf('PATH_SEMANTIC_OVERRIDE_KEYS'));
-    for (const key of KEYS) expect(list).toContain(`"${key}"`);
+    const list = read('engine-rules/src/config/path_exception.rs').match(/PATH_SEMANTIC_OVERRIDE_KEYS: \[&str; 20\] = \[([^\]]*)\]/)![1];
+    expect([...list.matchAll(/"(\w+)"/g)].map((key) => key[1]).sort()).toEqual([...KEYS].sort());
   });
 });

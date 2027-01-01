@@ -67,6 +67,12 @@ export interface ProxyForm {
   keepUploadsInMemory: boolean;
   /** The loaded proxy_config had body_spool. */
   bodySpoolStored: boolean;
+  /** proxy_config.fingerprint_headers_any_peer; missing/null = true for a stored app, a new one starts off. */
+  fingerprintAnyPeer: boolean;
+  /** proxy_config.verify_crawler_addresses; missing/null = false for a stored app, a new one starts on. */
+  verifyCrawlers: boolean;
+  /** proxy_config.block_details; missing/null = true. A new application starts with false. */
+  showBlockDetails: boolean;
   reqHeaders: HeaderRule[];
   respHeaders: HeaderRule[];
   /**
@@ -151,6 +157,9 @@ export function defaultProxyForm(): ProxyForm {
     rejectInvalidPathEncoding: true,
     keepUploadsInMemory: false,
     bodySpoolStored: false,
+    fingerprintAnyPeer: false,
+    verifyCrawlers: true,
+    showBlockDetails: false,
     reqHeaders: [],
     respHeaders: [],
     extra: {},
@@ -232,13 +241,18 @@ export const MANAGED_PROXY_KEYS: readonly string[] = Object.freeze([
   'trusted_proxies',
   'reject_invalid_path_encoding',
   'body_spool',
+  'fingerprint_headers_any_peer',
+  'verify_crawler_addresses',
+  'block_details',
 ]);
 
 /**
  * proxy_config keys dropped on save: the migration 000091 marker is replaced
- * by the explicit trust_forwarded the form writes.
+ * by the explicit trust_forwarded the form writes. The Bad bots card and the
+ * decision details write bot_block and bot_exempt, and a save without them
+ * keeps the stored values, so a form loaded earlier cannot put old ones back.
  */
-export const DROPPED_PROXY_KEYS: readonly string[] = Object.freeze(['_trust_forwarded_backfill']);
+export const DROPPED_PROXY_KEYS: readonly string[] = Object.freeze(['_trust_forwarded_backfill', 'bot_block', 'bot_exempt']);
 
 function unmanagedProxyKeys(cfg: object): Record<string, unknown> {
   const extra: Record<string, unknown> = {};
@@ -286,6 +300,9 @@ export function proxyFormFrom(pc: ProxyConfig | null | undefined): ProxyForm {
     rejectInvalidPathEncoding: cfg.reject_invalid_path_encoding !== false,
     keepUploadsInMemory: cfg.body_spool === false,
     bodySpoolStored: typeof cfg.body_spool === 'boolean',
+    fingerprintAnyPeer: cfg.fingerprint_headers_any_peer !== false,
+    verifyCrawlers: cfg.verify_crawler_addresses === true,
+    showBlockDetails: cfg.block_details !== false,
     reqHeaders: headerRulesFrom(cfg.req_headers),
     respHeaders: headerRulesFrom(cfg.resp_headers),
     extra: unmanagedProxyKeys(cfg),
@@ -395,8 +412,12 @@ export function proxyConfigFrom(p: ProxyForm): ProxyConfig {
     trust_forwarded: p.trustForwarded,
     trusted_proxies: trustedProxyList(p),
     reject_invalid_path_encoding: p.rejectInvalidPathEncoding,
+    // A write without one of these keys keeps the stored value, and a new app is stored with the safer one.
+    fingerprint_headers_any_peer: p.fingerprintAnyPeer,
+    verify_crawler_addresses: p.verifyCrawlers,
     // A write without body_spool keeps the stored value, so turning the files on again has to send true.
     ...(p.keepUploadsInMemory ? { body_spool: false } : p.bodySpoolStored ? { body_spool: true } : {}),
+    block_details: p.showBlockDetails,
   };
 }
 
@@ -624,7 +645,7 @@ export const ROUTE_FIELD_LABELS: Record<FixedRouteField, string> = {
   'proxy.readMs': 'Read timeout',
   'proxy.writeMs': 'Write timeout',
   'proxy.maxBodyBytes': 'Max body size',
-  'proxy.readBuf': 'Read buffer',
+  'proxy.readBuf': 'Largest request header',
   'proxy.writeBuf': 'Write buffer',
   'proxy.maxConns': 'Max upstream connections',
   'proxy.connWaitMs': 'Connection wait timeout',
@@ -662,12 +683,32 @@ export const FCGI_KEEP_CONN_HINT =
   'Same as nginx fastcgi_keep_conn. Off, the agent opens a new connection to PHP-FPM for each request. Turn it on only if PHP is at least 8.2.36, 8.3.37, 8.4.28 or 8.5.13 for its 8.2, 8.3, 8.4 or 8.5 series; 8.1 and older are not fixed. Unfixed PHP-FPM can run part of a request body as a second request (CVE-2026-129289). Agents released before this option ignore it and keep connections open.';
 
 export const KEEP_UPLOADS_HINT =
-  "On, long uploads are not written to the server's disk. Many at once then take much more memory: twenty of 64 MiB take over 1 GiB.";
+  "On, long uploads are not written to the server's disk. Uploads at the same time then share 64 MiB of memory, and one that finds no room within 20 seconds gets 503.";
 
 /** The line under "Keep large uploads in memory": false = the agent is older, null = it never connected. */
 export function bodySpoolLine(support: boolean | null | undefined): { tone: 'warning' | 'info'; text: string } | null {
   if (support === false) return { tone: 'warning', text: 'The WAF agent of this application is older and never writes uploads to disk, so this switch changes nothing until the agent is upgraded.' };
   if (support === null) return { tone: 'info', text: 'The WAF agent of this application has not reported yet whether it writes long uploads to disk.' };
+  return null;
+}
+
+/** The line under "Read JA4 and JA3 headers from any client" while it is on. */
+export const FINGERPRINT_ANY_PEER_ADVICE = {
+  tone: 'warning',
+  text: 'Turn this off: while it is on, a client can name its own fingerprint and pass the JA4 and JA3 lists. First list the CDN or proxy that sends these headers under Trusted proxies.'
+} as const;
+
+/** The line under "Read JA4 and JA3 headers from any client" while it is off: false = the agent is older, null = it never connected. */
+export function fingerprintHeadersLine(support: boolean | null | undefined): { tone: 'warning' | 'info'; text: string } | null {
+  if (support === false) return { tone: 'warning', text: 'The WAF agent of this application is older and reads these headers from any client until it is upgraded.' };
+  if (support === null) return { tone: 'info', text: 'The WAF agent of this application has not reported yet whether it takes this setting.' };
+  return null;
+}
+
+/** The line under "Check the address of search engines": false = the agent is older, null = it never connected. */
+export function crawlerAddressesLine(support: boolean | null | undefined): { tone: 'warning' | 'info'; text: string } | null {
+  if (support === false) return { tone: 'warning', text: 'The WAF agent of this application is older and lets search engines through by their User-Agent until it is upgraded.' };
+  if (support === null) return { tone: 'info', text: 'The WAF agent of this application has not reported yet whether it takes this setting.' };
   return null;
 }
 
@@ -1016,6 +1057,6 @@ export const PROTECTION_MODE_TEXT: Record<ProtectionMode, { label: string; conse
   },
   monitor: {
     label: 'Monitor',
-    consequence: 'Every request is forwarded to the application. Attacks are only logged; nothing is blocked.',
+    consequence: 'Attacks are only logged and reach the application. The body size limit, the WebSocket Origin check and limits, and the browser check (unless the policy only records it) still hold.',
   },
 };

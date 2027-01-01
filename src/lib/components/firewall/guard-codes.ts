@@ -56,6 +56,11 @@ export function firewallWarningsOf(data: unknown): FirewallWarning[] {
     .map((w) => ({ code: typeof w.code === 'string' ? w.code : '', message: w.message }));
 }
 
+/** The message of the warning that says a save is stored but the firewall does not run it. */
+export function notAppliedWarning(warnings: readonly FirewallWarning[]): string | null {
+  return warnings.find((w) => w.code === 'FIREWALL_NOT_RUNNING')?.message ?? null;
+}
+
 /** A warning's message plus what to do when its code is known (e.g. GEO_ALLOW_NO_ESCAPE). */
 export function firewallWarningText(warning: FirewallWarning): string {
   const hint = warning.code ? ERROR_TEXT[warning.code]?.hint : undefined;

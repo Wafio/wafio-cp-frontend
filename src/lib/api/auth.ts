@@ -12,6 +12,8 @@ export interface User {
   role: SystemRole | string;
   totp_enabled?: boolean;
   backup_codes_remaining?: number;
+  /** GET /api/me, administrators only: requests arrive through a proxy that server.trusted_proxies does not name. */
+  proxy_not_trusted?: boolean;
 }
 
 // Shapes mirror internal/adapter/http/handlers/auth.go.
@@ -140,11 +142,14 @@ export async function enable2fa(code: string, password: string): Promise<ApiResu
   }, stringFields('token')));
 }
 
-/** 400 INVALID_TOTP_CODE, 429 TOTP_TOO_MANY_ATTEMPTS. The replacement token is stored. */
-export async function disable2fa(code: string): Promise<ApiResult<TokenReplacedResponse>> {
+/**
+ * code: from the authenticator, or a backup code. 400 INVALID_TOTP_CODE, 401 INVALID_PASSWORD (session stays),
+ * 429 TOTP_TOO_MANY_ATTEMPTS. The replacement token is stored.
+ */
+export async function disable2fa(code: string, password: string): Promise<ApiResult<TokenReplacedResponse>> {
   return withReplacementToken(api<TokenReplacedResponse>('/api/profile/2fa/disable', {
     method: 'POST',
-    body: JSON.stringify({ code })
+    body: JSON.stringify({ code, password })
   }, stringFields('token')));
 }
 

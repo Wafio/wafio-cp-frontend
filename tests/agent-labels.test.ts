@@ -21,12 +21,12 @@ const sorted = (list: readonly string[]) => [...list].sort();
 // the fallback "Semantic" of block_response_for_semantic_reason. The other stages: analyze.rs (block(...) calls,
 // Malware, ContentScanIncomplete), crates/application/src/gui_rules.rs (CustomRule), login_protection.rs
 // (LoginProtection), crates/proxy/src/pipeline.rs (ProtocolAttack for a bad path encoding, BotChallenge,
-// IPReputation) and crates/proxy/src/websocket.rs (WebSocket).
+// IPReputation), crates/proxy/src/pipeline/gate.rs (CrawlerAddress) and crates/proxy/src/websocket.rs (WebSocket).
 const AGENT_CATEGORIES = [
   'SQLi', 'XSS', 'RCE', 'PHP', 'Python', 'LFI', 'SSRF', 'Java', 'LDAP', 'PrototypePollution', 'SSTI', 'XXE',
   'Deserialization', 'NoSQLi', 'OpenRedirect', 'HeaderInjection', 'PromptInjection', 'Anomaly', 'GraphQL', 'JWT', 'Semantic',
   'ProtocolAttack', 'BodyLimit', 'L7Flood', 'Policy', 'Geo', 'Bot', 'BotChallenge', 'IPReputation', 'Malware',
-  'ContentScanIncomplete', 'CustomRule', 'LoginProtection', 'WebSocket',
+  'ContentScanIncomplete', 'CustomRule', 'LoginProtection', 'WebSocket', 'CrawlerAddress',
 ];
 
 // Categories the removed rule engine put on a decision. The agent never emits them, so the feed filter must not offer them.
@@ -53,7 +53,7 @@ const AGENT_PLAIN_FLAGS = [
 ];
 // Flags that carry a value: engine_disabled:<key> (keys: disabled_key_from_reason of crates/engine-api/src/engine_set.rs,
 // fourteen engines and header_injection), engine_weakened:<key> (any of the twenty keys of
-// crates/engine-rules/src/config.rs PATH_SEMANTIC_OVERRIDE_KEYS; jwt, graphql, open_redirect, prompt_injection and
+// crates/engine-rules/src/config/path_exception.rs PATH_SEMANTIC_OVERRIDE_KEYS; jwt, graphql, open_redirect, prompt_injection and
 // anomaly switch off without an engine_disabled mark) and body_content_encoding:<encoding>.
 const AGENT_ENGINE_KEYS = ['sql', 'xss', 'cmd', 'php', 'python', 'lfi', 'ssrf', 'java', 'nosql', 'ssti', 'xxe', 'deser', 'ldap', 'proto_pollution', 'header_injection'];
 const AGENT_ALL_KEYS = [...AGENT_ENGINE_KEYS.slice(0, 14), 'jwt', 'graphql', 'header_injection', 'open_redirect', 'prompt_injection', 'anomaly'];

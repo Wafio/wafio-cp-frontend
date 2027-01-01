@@ -62,6 +62,14 @@
 
   let tablistEl = $state<HTMLElement>();
 
+  // A tab selected from the address can sit past the edge of a narrow tab list. Only the list scrolls, never the page.
+  $effect(() => {
+    if (!selected || !tablistEl) return;
+    const tab = tablistEl.querySelector('[aria-selected="true"]');
+    const over = tab ? tab.getBoundingClientRect().right - tablistEl.getBoundingClientRect().right : 0;
+    if (over > 0) tablistEl.scrollLeft += over;
+  });
+
   function select(tabId: string) {
     const tab = tabs.find((item) => item.id === tabId);
     if (!tab || tab.disabled) return;

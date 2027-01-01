@@ -19,6 +19,9 @@
 // Challenge or script rule); switching off an Allow, Log or tuning rule
 // never lowers protection and needs no confirmation.
 import { tierFor, type ConfirmTier } from '../../confirm-tiers';
+import { conditionMeaning, scanModeFromStored, semanticEngineLabel } from './registry';
+import { cleanFields, fieldPhrase } from '../../tuning-target';
+import { effectLogsOnly } from '../../waf-config';
 import type { CustomRuleCondition, CustomRuleMode, CustomRuleTuning } from '#lib/api.js';
 
 /** The rule fields the risk checks read (a CustomRule or a save body). */
@@ -31,6 +34,7 @@ export interface RuleShape {
   condition_logic?: string;
   script?: string;
   tuning?: CustomRuleTuning | null;
+  spelling_error?: string;
 }
 
 export type RiskKind = 'allow-bypass' | 'match-all' | 'script-allow' | 'inspection-off' | 'tuning-everywhere' | 'removes-protection';
@@ -51,12 +55,13 @@ const MATCH_ALL_REGEX = new Set(['', '.*', '^.*', '^.*$', '(?s).*', '(?i).*', '^
 
 /**
  * True when a condition is known to match every request (a conservative
- * check: false means "not provably everything"). Negated and legacy not_*
- * conditions are never treated as match-all.
+ * check: false means "not provably everything"). Negated conditions are never
+ * treated as match-all.
  */
 export function conditionMatchesEverything(c: CustomRuleCondition): boolean {
-  if (!c || c.negate) return false;
-  const op = String(c.operator ?? '').trim().toLowerCase();
+  if (!c) return false;
+  const { operator: op, negate } = conditionMeaning(c);
+  if (negate) return false;
   const field = String(c.field ?? '').trim().toLowerCase();
   const value = String(c.value ?? '');
   const transforms = Array.isArray(c.transforms) ? c.transforms : [];
@@ -69,7 +74,6 @@ export function conditionMatchesEverything(c: CustomRuleCondition): boolean {
     case 'exists':
       return ALWAYS_PRESENT.has(field) && transforms.length === 0;
     case 'matches':
-    case 'regex':
       return MATCH_ALL_REGEX.has(value.trim());
     case 'wildcard':
       // filepath.Match: "*" never crosses "/", so only slash-free fields qualify.
@@ -128,6 +132,22 @@ export function tuningTurnsInspectionOff(tuning: CustomRuleTuning | null | undef
     default:
       return (effect.skip_semantic ?? []).some((e) => e.trim() === '*');
   }
+}
+
+/** One line for the rule list; a field exemption and a whole-request effect read differently. */
+export function tuningSummary(t: CustomRuleTuning): string {
+  const inTarget = t.effect?.skip_semantic_in_target ?? [];
+  if (inTarget.length > 0) {
+    const fields = cleanFields(t.target?.components).map(fieldPhrase).join(', ');
+    return `only ${fields || 'named fields'}: skip ${inTarget.map(semanticEngineLabel).join(', ')}`;
+  }
+  const parts: string[] = [];
+  const skipped = t.effect?.skip_semantic ?? [];
+  if (tuningTurnsInspectionOff(t)) parts.push('inspection off');
+  else if (skipped.length) parts.push(`skip ${skipped.map(semanticEngineLabel).join(', ')}`);
+  if (scanModeFromStored(t.effect?.scan_mode) === 'both') parts.push('inspect fully');
+  if (effectLogsOnly(t.effect)) parts.push('log only');
+  return parts.length ? `whole request: ${parts.join(' · ')}` : 'No effect configured';
 }
 
 function quoted(rule: RuleShape): string {
@@ -190,13 +210,14 @@ export function enableRisk(rule: RuleShape): RuleRisk | null {
     }
     if (everywhere) {
       const noScope = (rule.tuning.scope?.conditions ?? []).length === 0;
+      const what = rule.tuning.effect?.skip_semantic_in_target?.length ? 'its exemption for the named fields applies' : 'its skips and its log-only choice apply';
       return {
         kind: 'tuning-everywhere',
         tier: tierFor('lower-protection'),
         title: 'Lower protection for every request?',
         message: noScope
-          ? `${capitalise(name)} has no "Apply when" conditions, so its skips and its log-only choice apply to the whole application.`
-          : `The "Apply when" conditions of ${name} match every request, so its skips and its log-only choice apply to the whole application.`,
+          ? `${capitalise(name)} has no "Apply when" conditions, so ${what} to the whole application.`
+          : `The "Apply when" conditions of ${name} match every request, so ${what} to the whole application.`,
         confirmLabel: 'Enable tuning rule',
       };
     }
@@ -237,7 +258,8 @@ export function saveRisk(previous: RuleShape | null, next: RuleShape): RuleRisk 
   if (next.enabled === false) return null;
   const risk = enableRisk(next);
   if (!risk) return null;
-  if (previous && previous.enabled !== false) {
+  // A misspelled condition never held, so a save that corrects it starts the rule.
+  if (previous && previous.enabled !== false && !previous.spelling_error) {
     const before = enableRisk(previous);
     if (before && before.kind === risk.kind) return null;
   }

@@ -11,6 +11,91 @@ export interface AppWAFAssignment {
   rule_each_value?: boolean | null;
   /** The serving agent writes long uploads to files and obeys `proxy_config.body_spool`: false = it is older, null or absent = unknown. */
   body_spool?: boolean | null;
+  /** The serving agent obeys `proxy_config.fingerprint_headers_any_peer`: false = it is older, null or absent = unknown. */
+  fingerprint_headers?: boolean | null;
+  /** The serving agent obeys `proxy_config.verify_crawler_addresses`: false = it is older, null or absent = unknown. */
+  crawler_addresses?: boolean | null;
+  /** false: the block page leaves out what the detection found. */
+  block_details?: boolean | null;
+  /** The serving agent gives each request a bot score: false = it is older or has no engine built in, null or absent = unknown. */
+  bot_score?: boolean | null;
+}
+
+/** A number of the bot card and how much of it is from signed-in visitors. */
+export interface BotCount {
+  total: number;
+  signed_in: number;
+}
+
+/** A request with two signs is counted under both. */
+export interface BotNumber extends BotCount {
+  signs: (BotCount & { sign: string })[];
+}
+
+export type BotKind = 'blocked' | 'would_be_blocked' | 'checked' | 'refused_by_check' | 'not_shown';
+
+/** A client that was refused, or that a sign marks as a program. */
+export interface BotProgram {
+  user_agent: string;
+  address: string;
+  /** The tool its TLS handshake belongs to, '' when the score named none. */
+  tool: string;
+  method: string;
+  path: string;
+  /** As on a decision: `bot_signs`. */
+  signs: string;
+  good_bot: string;
+  search_engine: string;
+  refused: boolean;
+  /** A request of it would have been refused and was only recorded. */
+  would_be_refused?: boolean;
+  /** Refused, and no member has looked at it. */
+  new: boolean;
+  last_seen: string;
+}
+
+/** GET .../apps/:appId/bots. A control plane without the bot score answers 404. */
+export interface AppBots {
+  /** null: the score only records. false: it picks who gets the check. true: it also refuses from 100. */
+  bot_block: boolean | null;
+  challenge: { enabled: boolean; trigger: string };
+  agent_bot_score: boolean | null;
+  login_protection_paths: string[];
+  bot_exempt: { network: string; until: string }[];
+  /** Notices that no member has looked at, listed or not. Absent: only the `new` of each program says it. */
+  new?: number;
+  /** Ids of the ready search engines the policy has no good bot entry for. An older control plane leaves it out. */
+  search_engines_missing?: string[];
+  from: string;
+  /** would_be_blocked: 100 points or more and not refused, whatever the switch says. An older control plane leaves it out. */
+  numbers: Record<Exclude<BotKind, 'would_be_blocked'>, BotNumber> & { would_be_blocked?: BotNumber };
+  programs: BotProgram[];
+}
+
+export function getAppBots(projectId: string, appId: string) {
+  return api<AppBots>(`/api/projects/${projectId}/apps/${appId}/bots`);
+}
+
+export function setAppBotBlock(projectId: string, appId: string, block: boolean | null, addSearchEngines?: boolean) {
+  const body = JSON.stringify({ block, add_search_engines: addSearchEngines });
+  return api<{ bot_block: boolean | null }>(`/api/projects/${projectId}/apps/${appId}/bots`, { method: 'PUT', body });
+}
+
+/** The refused programs of the last 7 days stop raising a notice. */
+export function markAppBotsSeen(projectId: string, appId: string) {
+  return api<void>(`/api/projects/${projectId}/apps/${appId}/bots/seen`, { method: 'POST' });
+}
+
+/** "End now" of an exemption. The control plane answers 404 when it is not there any more. */
+export function endBotExempt(projectId: string, appId: string, network: string) {
+  const q = new URLSearchParams({ network });
+  return api<void>(`/api/projects/${projectId}/apps/${appId}/bots/exempt?${q}`, { method: 'DELETE' });
+}
+
+/** "This was a real visitor": a false positive verdict, and the client address is let in until `until`. */
+export function letVisitorIn(projectId: string, appId: string, decisionId: number, recordedAt: string) {
+  const q = new URLSearchParams({ recorded_at: recordedAt });
+  return api<{ network: string; until: string }>(`/api/projects/${projectId}/apps/${appId}/waf/decisions/${decisionId}/let-in?${q}`, { method: 'POST' });
 }
 
 /** App summary: the shared KPI block. */
@@ -69,6 +154,13 @@ export interface AppWAFDecisionsQuery {
   q?: string;
   method?: string;
   category?: string;
+  /** 10 letters and digits. Without from_ts the server looks back 30 days. */
+  request_id?: string;
+  /** One of the numbers of the bot card. */
+  bot?: '' | BotKind;
+  /** A sign name of `bot_signs`. */
+  sign?: string;
+  signed_in?: '' | 'true' | 'false';
   /** 1–200 (default 50). */
   limit?: number;
   /** Legacy paging; not combined with cursor. */
@@ -100,6 +192,10 @@ export function appWAFDecisionsQueryString(opts: AppWAFDecisionsQuery): string {
   if (opts.q) params.set('q', opts.q);
   if (opts.method) params.set('method', opts.method);
   if (opts.category) params.set('category', opts.category);
+  if (opts.request_id) params.set('request_id', opts.request_id);
+  if (opts.bot) params.set('bot', opts.bot);
+  if (opts.sign) params.set('sign', opts.sign);
+  if (opts.signed_in) params.set('signed_in', opts.signed_in);
   if (opts.limit) params.set('limit', String(opts.limit));
   if (opts.offset && !opts.cursor) params.set('offset', String(opts.offset));
   return params.toString();

@@ -513,8 +513,8 @@
     const name = host?.name ?? 'this host';
     switch (action) {
       case 'rotate': return { title: `Rotate the host key of ${name}?`, label: 'Rotate key', tone: 'warning' as const, body: `The new key is shown once. The current key keeps working for 10 minutes; after that, agents on ${name} that present it (installed with the key in their env file) are refused at their next reconnect until they are restarted with the new key. Agents enrolled with the one-command install do not use the key and stay connected. The new key opens a ${ENROLL_DEFAULTS.window_hours}-hour enrollment window for the one-command install; the old key can no longer enroll.` };
-      case 'revoke': return { title: `Revoke ${name}?`, label: 'Revoke host', tone: 'danger' as const, body: `The host key is invalidated and every agent on ${name} disconnects: its firewall rules stay in the kernel but receive no updates, and no telemetry is reported. A revoked host cannot be re-enabled; register it again to reconnect.`, credentials: true };
-      case 'delete': return { title: `Delete ${name}?`, label: 'Delete host', tone: 'danger' as const, body: `${name}, its agents, firewall rules and telemetry are removed permanently. This cannot be undone.`, credentials: true };
+      case 'revoke': return { title: `Revoke ${name}?`, label: 'Revoke host', tone: 'danger' as const, body: `The host key is invalidated and every agent that connects with it or was enrolled for ${name} disconnects: its firewall rules stay in the kernel but receive no updates, and no telemetry is reported. Agents that only share its hostname keep running. A revoked host cannot be re-enabled; register it again to reconnect.`, credentials: true };
+      case 'delete': return { title: `Delete ${name}?`, label: 'Delete host', tone: 'danger' as const, body: `${name} is removed with its firewall rules, and with the agents that connect with its host key or were enrolled for it. Those agents disconnect; the rules already on the machine stay in its kernel but receive no updates.\n\nApplications of a removed WAF agent become unassigned. Telemetry is no longer shown and stays stored until data retention removes it; incidents stay listed.\n\nAgents that only share its hostname are kept. Delete them on the "WAF agents" or "Hosts" page. This cannot be undone.`, credentials: true };
       default: return { title: '', label: 'Confirm', tone: 'danger' as const, body: '' };
     }
   });
@@ -551,7 +551,7 @@
     if (current === 'rotate') {
       revealedKey = data?.host_key ?? null;
       revealedEnrollUntil = data?.enroll_expires_at ?? null;
-      toast.success('Copy the new host key now; the old key no longer works.', 'Host key rotated');
+      toast.success('Copy the new host key now; the old key works for 10 more minutes.', 'Host key rotated');
     } else {
       toast.success(`${host.name} was revoked.${revokedCreds}`, 'Host revoked');
     }
@@ -830,18 +830,18 @@
 
             <section class="card lifecycle" aria-labelledby="hd-lifecycle">
               <h2 id="hd-lifecycle">Host key and lifecycle</h2>
-              <p class="note">Every agent on this host authenticates with its host key (prefix <code>{host.host_key_prefix}…</code>). Each action below asks you to type the host name.</p>
+              <p class="note">Agents on this host authenticate with its host key (prefix <code>{host.host_key_prefix}…</code>) or with a certificate enrolled with it. Agents that only share its hostname use a project credential. Each action below asks you to type the host name.</p>
               <ul class="lifecycle-list">
                 <li>
-                  <div><strong>Rotate the host key</strong><span class="note">Issues a new key and opens a {ENROLL_DEFAULTS.window_hours}-hour enrollment window; agents disconnect until restarted with it.</span></div>
+                  <div><strong>Rotate the host key</strong><span class="note">Issues a new key and opens a {ENROLL_DEFAULTS.window_hours}-hour enrollment window. Nothing disconnects; restart agents that use the key with the new one within 10 minutes.</span></div>
                   <Button variant="secondary" size="sm" disabled={!canConfigure || host.status === 'revoked'} title={!canConfigure ? 'Your role cannot rotate host keys' : host.status === 'revoked' ? 'The host is revoked' : undefined} onclick={() => askAction('rotate')}>Rotate key…</Button>
                 </li>
                 <li>
-                  <div><strong>Revoke the host</strong><span class="note">Invalidates the key and the credentials enrolled for this host for good; the host stays listed as revoked.</span></div>
+                  <div><strong>Revoke the host</strong><span class="note">Disconnects the agents that connect with its key or were enrolled for it, and invalidates the key and those credentials for good. The host stays listed as revoked.</span></div>
                   <Button variant="outline" size="sm" disabled={!canConfigure || host.status === 'revoked'} title={!canConfigure ? 'Your role cannot revoke hosts' : host.status === 'revoked' ? 'Already revoked' : undefined} onclick={() => askAction('revoke')}>Revoke…</Button>
                 </li>
                 <li>
-                  <div><strong>Delete the host</strong><span class="note">Removes the host, its agents, rules and telemetry. Owners only.</span></div>
+                  <div><strong>Delete the host</strong><span class="note">Removes the host, the agents that connect with its key or were enrolled for it, and their rules. Applications of a removed WAF agent become unassigned; telemetry is no longer shown but stays stored until data retention removes it. Owners only.</span></div>
                   <Button variant="danger" size="sm" disabled={!canDelete} title={canDelete ? undefined : 'Only project owners can delete hosts'} onclick={() => askAction('delete')}>Delete…</Button>
                 </li>
               </ul>
@@ -908,7 +908,7 @@
   onclose={() => { if (!actionBusy) action = null; }}
 >
   <div class="confirm">
-    <p>{actionText.body}</p>
+    {#each actionText.body.split('\n\n') as paragraph (paragraph)}<p>{paragraph}</p>{/each}
     {#if actionText.credentials}
       <p>Every credential enrolled for this host with its host key is revoked too and its streams are closed. Project-wide credentials made on the Credentials page are not bound to a host and stay valid: revoke them on the Credentials page.</p>
       <p>{REMOVED_AGENT_TEXT}</p>

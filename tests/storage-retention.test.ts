@@ -21,6 +21,7 @@ import {
   projectionText,
   retentionErrorTable,
   retentionForm,
+  shortenedTables,
   validateRetention,
 } from '../src/lib/storage-retention';
 import { documentTitle } from '../src/lib/shell-nav';
@@ -188,4 +189,13 @@ describe('Data retention shell', () => {
     expect(inputs.length).toBeGreaterThanOrEqual(2);
     for (const input of inputs) expect(input).toContain('{...control}');
   });
+});
+
+test('a shorter retention is named before it deletes', () => {
+  const tables = [
+    { table: 'waf_decisions', label: 'WAF decisions', retention_days: 30, default_days: 30 },
+    { table: 'audit_logs', label: 'Audit log', retention_days: 400, default_days: 365 },
+  ] as never;
+  expect(shortenedTables({ tables: { waf_decisions: 7 } } as never, tables)).toEqual(['WAF decisions: from 30 to 7 days']);
+  expect(shortenedTables({ tables: { waf_decisions: 60, audit_logs: null } } as never, tables)).toEqual(['Audit log: from 400 to 365 days']);
 });

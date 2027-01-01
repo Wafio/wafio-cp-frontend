@@ -71,7 +71,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-height: 30px;
+    min-height: max(30px, var(--tap-min));
     padding: 0 var(--sp-2);
     border-radius: calc(var(--radius) - 1px);
     color: var(--text-secondary);
@@ -79,7 +79,7 @@
     white-space: nowrap;
     cursor: pointer;
   }
-  .seg-sm .seg-opt { min-height: 26px; font-size: var(--fs-xs); }
+  .seg-sm .seg-opt { min-height: max(26px, var(--tap-min)); font-size: var(--fs-xs); }
   /* lg: a 44 px target, for choices in a table row. */
   .seg-lg { flex-wrap: nowrap; }
   .seg-lg .seg-opt { min-height: 44px; padding: 0 var(--sp-4); }

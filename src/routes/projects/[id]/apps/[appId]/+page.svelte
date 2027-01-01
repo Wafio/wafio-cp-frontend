@@ -26,6 +26,7 @@
     type ApiError,
     type App,
     type AppTLSState,
+    type BotProgram,
     type AppWAFAssignment,
     type FleetAgent,
   } from '#lib/api.js';
@@ -45,6 +46,8 @@
   import AppRouteForm from '#lib/components/apps/AppRouteForm.svelte';
   import AppSpeed from '#lib/components/apps/AppSpeed.svelte';
   import AppTLS from '#lib/components/apps/AppTLS.svelte';
+  import BotCard from '#lib/components/apps/BotCard.svelte';
+  import { isBotWarning, isRefusedWarning } from '#lib/components/apps/bot-card.js';
   import DecisionFeed from '#lib/components/apps/DecisionFeed.svelte';
   import {
     appHref,
@@ -247,9 +250,43 @@
     return `${page.url.pathname}${appTabSearch(search, 'decisions')}`;
   }
 
+  /** The decisions of the Bad bots card, over its 7 days. */
+  function botHref(filter: Partial<FeedFilter>): string {
+    const search = writeFeedFilter(writeAppRange(page.url.searchParams, '7d'), { ...EMPTY_FEED_FILTER, ...filter });
+    return `${page.url.pathname}${appTabSearch(search, 'decisions')}`;
+  }
+
+  // "Add as good bot" on the card: the Config tab opens its good bot editor with this program.
+  let goodBotSeed = $state.raw<BotProgram | null>(null);
+  function addGoodBot(program: BotProgram) {
+    goodBotSeed = program;
+    void selectTab('config');
+  }
+  $effect(() => {
+    void appId;
+    goodBotSeed = null;
+  });
+
   // A stable object per load: AppRouteForm resets itself when it changes.
   // Derived by the server from proxy_config; the agent route carries them too.
-  const proxyWarnings = $derived(app?.proxy_warnings?.length ? app.proxy_warnings : (route?.proxy_warnings ?? []));
+  const warnings = $derived(app?.proxy_warnings?.length ? app.proxy_warnings : (route?.proxy_warnings ?? []));
+  const agentWarning = $derived(warnings.find((warning) => warning.code === 'POLICY_NEEDS_NEWER_AGENT')?.message);
+  const refused = $derived(warnings.find(isRefusedWarning));
+  const proxyWarnings = $derived(warnings.filter((warning) => !isBotWarning(warning) && !isRefusedWarning(warning) && warning.code !== 'POLICY_NEEDS_NEWER_AGENT'));
+
+  /** Only the warnings are replaced: a new application object would reload the policy form. */
+  async function refreshWarnings() {
+    const my = epoch;
+    const res = await getApp(projectId, appId);
+    if (my !== epoch || !res.data || !app) return;
+    app.proxy_warnings = res.data.app.proxy_warnings;
+    if (route) route.proxy_warnings = res.data.app.proxy_warnings;
+  }
+  /** After a save: the agent answers within seconds, and it may refuse the settings. */
+  function followWarnings() {
+    void refreshWarnings();
+    setTimeout(() => void refreshWarnings(), 5000);
+  }
   const routingRedacted = $derived(hasRedactedSecrets(app, route));
   const routeInitial: RouteForm = $derived(app ? routeFormFromApp(app, route) : emptyRouteForm());
   // The path prefix is part of the redirects the agent reports on. An agent that is too old for it takes none, but a saved one can be cleared.
@@ -287,6 +324,7 @@
     routingDirty = false;
     toast.success(assignment ? 'The agent applies it with its next configuration bundle.' : 'Assign a WAF agent to serve the application.', 'Routing saved');
     await load({ silent: true });
+    followWarnings();
     return null;
   }
 
@@ -375,6 +413,10 @@
       <Alert tone="warning" message={`The assignment could not be loaded: ${bindingError}`} ondismiss={() => (bindingError = '')} />
     {/if}
 
+    {#if refused}
+      <Alert tone="error" title={refused.code === 'APP_NOT_SERVED' ? 'This application is not served' : 'The newest settings are not in force'} message={refused.message} />
+    {/if}
+
     <Tabs {tabs} bind:value={tabValue} onchange={(id) => void selectTab(id)} label="Application sections" id={TABS_ID} panels="external" />
 
     <div class="tab-panel" role="tabpanel" id={tabDomIds(TABS_ID, tab).panel} aria-labelledby={tabDomIds(TABS_ID, tab).tab}>
@@ -401,11 +443,24 @@
       {/if}
 
       {#if tab === 'monitoring'}
+        {#if assignment}
+          <BotCard
+            {projectId}
+            appId={app.id}
+            canConfigure={ctx.canConfigure}
+            mode={assignment.mode}
+            proxyWarnings={proxyWarnings}
+            configHref={appHref(base, projectId, app.id, 'config')}
+            routingHref={appHref(base, projectId, app.id, 'routing')}
+            decisionsHref={botHref}
+            onaddgoodbot={addGoodBot}
+          />
+        {/if}
         <AppOverview {projectId} appId={app.id} {range} onrangechange={setRange} {feedHref} />
       {:else if tab === 'decisions'}
         <DecisionFeed {projectId} appId={app.id} filter={feedFilter} onfilterchange={setFeedFilter} {range} onrangechange={setRange} canConfigure={ctx.canConfigure} />
       {:else if tab === 'config' && assignment}
-        <AppConfigPanel {projectId} agentId={assignment.agent_id} appId={app.id} appName={app.name} canConfigure={ctx.canConfigure} enforcementMode={route?.mode ?? null} bind:dirty={configDirty} />
+        <AppConfigPanel {projectId} agentId={assignment.agent_id} appId={app.id} appName={app.name} canConfigure={ctx.canConfigure} enforcementMode={route?.mode ?? null} bind:dirty={configDirty} {goodBotSeed} ongoodbotseeded={() => (goodBotSeed = null)} {agentWarning} onchanged={followWarnings} />
       {:else if tab === 'blockwindow' && assignment}
         <AppBlockWindow {projectId} agentId={assignment.agent_id} agentName={agent?.name ?? ''} canConfigure={ctx.canConfigure} />
       {:else if tab === 'maintenance'}
@@ -456,6 +511,9 @@
           {#if gatewayRoutingNote}
             <Alert tone={gatewayRoutingNote.tone} message={gatewayRoutingNote.text} />
           {/if}
+          {#if agentWarning}
+            <Alert tone="warning" title="Update the WAF agent" message={agentWarning} />
+          {/if}
           {#if proxyWarnings.length}
             <Alert tone="warning" title="Review the client-IP trust settings">
               <ul class="proxy-warnings">
@@ -472,6 +530,8 @@
             prefixLine={prefixLine}
             prefixLocked={prefixLocked}
             bodySpool={assignment?.body_spool}
+            fingerprintHeaders={assignment?.fingerprint_headers}
+            crawlerAddresses={assignment?.crawler_addresses}
             disabled={!ctx.canConfigure || routingRedacted}
             hiddenHeaderValues={routingRedacted && Boolean(app.proxy_header_values_set || route?.proxy_header_values_set)}
             bind:dirty={routingDirty}

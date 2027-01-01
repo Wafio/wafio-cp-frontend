@@ -52,7 +52,7 @@ export type AppState = 'block' | 'monitor' | 'unassigned' | 'draft';
 
 export const APP_STATE_TEXT: Record<AppState, { label: string; tone: BadgeTone; hint: string }> = {
   block: { label: 'Block mode', tone: 'mode-block', hint: 'Served by a WAF agent; requests with a strong detection are rejected.' },
-  monitor: { label: 'Monitor mode', tone: 'mode-monitor', hint: 'Served by a WAF agent; attacks are logged, nothing is blocked.' },
+  monitor: { label: 'Monitor mode', tone: 'mode-monitor', hint: 'Served by a WAF agent; attacks are logged, not blocked, and count toward no automatic block of an address.' },
   unassigned: { label: 'Unassigned', tone: 'warning', hint: 'Routing is set but no WAF agent serves it, so its traffic is not inspected.' },
   draft: { label: 'Draft', tone: 'neutral', hint: 'No upstream or listen port yet.' },
 };

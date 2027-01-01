@@ -65,7 +65,7 @@
 </fieldset>
 
 <style>
-  .ui-trp { border: 0; margin: 0; padding: 0; min-width: 0; display: inline-flex; align-items: center; gap: var(--sp-2); }
+  .ui-trp { border: 0; margin: 0; padding: 0; min-width: 0; display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
   .ui-trp-legend { float: left; margin-right: var(--sp-2); padding: 0; font-size: var(--fs-sm); color: var(--text-secondary); }
   .ui-trp-options {
     display: inline-flex;
@@ -94,4 +94,6 @@
   .ui-trp-option:has(.ui-trp-input:focus-visible) { outline: var(--ring-width) solid var(--ring-color); outline-offset: -2px; z-index: 1; }
   .ui-trp-input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
   .ui-trp:disabled .ui-trp-option { opacity: 0.55; cursor: not-allowed; }
+  /* Six options stay on one line on a 320px phone. */
+  @media (max-width: 360px) { .ui-trp-option { padding-inline: var(--sp-2); } }
 </style>

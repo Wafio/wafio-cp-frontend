@@ -65,7 +65,7 @@
     const project = projectId;
     const at = offset;
     loading = true;
-    const [appsRes, agentsRes] = await Promise.all([listApps(project, { limit: PAGE_SIZE, offset: at }), listFleetAgents({ projectId: project, kind: 'waf' })]);
+    const [appsRes, agentsRes] = await Promise.all([listApps(project, { limit: PAGE_SIZE, offset: at }, true), listFleetAgents({ projectId: project, kind: 'waf' })]);
     if (my !== epoch) return;
     if (appsRes.error) {
       error = appsRes.error.error || 'Could not load the applications.';
@@ -207,6 +207,7 @@
     {columns}
     rowKey={(a) => a.id}
     caption="Applications"
+    stack
     {loading}
     error={error || null}
     onretry={() => void load()}

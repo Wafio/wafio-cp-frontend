@@ -6,7 +6,7 @@
  */
 import { compile, compileModule, preprocess } from 'svelte/compiler';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 const stripTypes = (source: string) => new Bun.Transpiler({ loader: 'ts', trimUnusedImports: false }).transformSync(source);
 
@@ -17,7 +17,10 @@ const svelteForBrowser: import('bun').BunPlugin = {
     build.onResolve({ filter: /^\$app\// }, ({ path }) => ({ path, namespace: 'app' }));
     build.onLoad({ filter: /.*/, namespace: 'app' }, () => ({
       loader: 'js',
-      contents: 'export const goto = async () => {}; export const beforeNavigate = () => {}; export const resolve = (path) => path; export const asset = (file) => file;',
+      contents:
+        'export const goto = async () => {}; export const beforeNavigate = () => {}; export const resolve = (path) => path; export const asset = (file) => file;' +
+        'export const afterNavigate = () => {}; export const replaceState = () => {};' +
+        'export const page = { params: { id: "p1" }, url: new URL("http://localhost/projects/p1") }; export const dev = false;',
     }));
     build.onLoad({ filter: /\.svelte$/ }, async ({ path }) => {
       const pre = await preprocess(
@@ -38,7 +41,7 @@ const svelteForBrowser: import('bun').BunPlugin = {
 export async function bundleForBrowser<T>(entry: string): Promise<T> {
   const built = await Bun.build({ entrypoints: [entry], target: 'browser', conditions: ['browser'], plugins: [svelteForBrowser] });
   if (!built.success) throw new AggregateError(built.logs, `cannot build ${entry}`);
-  const file = join(tmpdir(), `wafio-dom-${process.pid}.mjs`);
+  const file = join(tmpdir(), `wafio-dom-${process.pid}-${basename(entry)}.mjs`);
   await Bun.write(file, built.outputs[0]);
   try {
     return (await import(file)) as T;

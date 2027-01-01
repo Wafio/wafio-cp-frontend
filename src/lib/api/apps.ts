@@ -32,6 +32,12 @@ export interface ProxyConfig {
   reject_invalid_path_encoding?: boolean | null;
   /** False keeps long uploads in the agent's memory; missing/null = true. A write without the key keeps the stored value. */
   body_spool?: boolean | null;
+  /** false = JA4 and JA3 headers count from trusted proxies only; missing/null = true. */
+  fingerprint_headers_any_peer?: boolean | null;
+  /** true = a search engine named by the allowlist passes only from its published addresses; missing/null = false. */
+  verify_crawler_addresses?: boolean | null;
+  /** false: the block page leaves out what the detection found. */
+  block_details?: boolean | null;
   /** A path the application lives under; it is removed before the request reaches the application. Absent = none. */
   strip_path_prefix?: string;
   /** Paths that go to another backend, at most 32. Absent, null or empty = none. */
@@ -55,8 +61,8 @@ export interface PathUpstream {
   fcgi_keep_conn?: boolean;
 }
 
-/** Derived warning about an app's client-IP trust settings; never stored. */
-export type ProxyWarningCode = 'TRUSTED_PROXIES_UNSET' | 'TRUSTED_PROXIES_IGNORED';
+/** Derived warning about an app (client-IP trust, refused programs); never stored. */
+export type ProxyWarningCode = 'TRUSTED_PROXIES_UNSET' | 'TRUSTED_PROXIES_IGNORED' | 'CHALLENGE_SKIPPED_BEHIND_PROXY' | 'CLIENTS_SHARE_ONE_ADDRESS' | 'CRAWLERS_FROM_OTHER_ADDRESSES' | 'CRAWLERS_CHALLENGED_BY_ADDRESS' | 'BOT_PROGRAMS_REFUSED' | 'BOT_SEARCH_ENGINE_REFUSED' | 'POLICY_NEEDS_NEWER_AGENT' | 'SETTINGS_REFUSED' | 'APP_NOT_SERVED';
 export interface ProxyWarning {
   code: ProxyWarningCode | (string & {});
   message: string;
@@ -103,8 +109,9 @@ export interface AppUpdateBody {
   proxy_config?: ProxyConfig;
 }
 
-export async function listApps(projectId: string, page?: PageParams) {
-  return api<{ apps: App[] } & PageMeta>(withPage(`/api/projects/${projectId}/apps`, page));
+/** botNotices adds the warnings of the bad bot protection, which are slow to read: for a list that shows them. */
+export async function listApps(projectId: string, page?: PageParams, botNotices = false) {
+  return api<{ apps: App[] } & PageMeta>(withPage(`/api/projects/${projectId}/apps${botNotices ? '?bot_notices=true' : ''}`, page));
 }
 
 export async function getApp(projectId: string, appId: string) {

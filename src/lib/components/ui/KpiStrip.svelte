@@ -122,7 +122,7 @@
     flex-wrap: wrap;
     gap: var(--sp-1) var(--sp-2);
     min-width: 44px;
-    min-height: 24px;
+    min-height: max(24px, var(--tap-min));
     padding: 0;
     border: 0;
     background: none;

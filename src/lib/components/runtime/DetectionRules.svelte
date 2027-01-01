@@ -15,10 +15,13 @@
   import ConfirmModal from '#lib/components/ui/ConfirmModal.svelte';
   import DataTable from '#lib/components/ui/DataTable.svelte';
   import DateTime from '#lib/components/ui/DateTime.svelte';
+  import Select from '#lib/components/ui/Select.svelte';
   import type { DataTableColumn } from '#lib/components/ui/types.js';
   import CopyRuntimeFlow from '#lib/components/hosts/CopyRuntimeFlow.svelte';
-  import { DETECTION_ACTIONS, DETECTION_ACTION_VALUES, fieldLabel, formatConditions, opLabel, severityLevelName } from './detection';
+  import ProgramPath from './ProgramPath.svelte';
+  import { DETECTION_ACTIONS, DETECTION_ACTION_VALUES, KNOWN_PROGRAM_TAG, fieldLabel, formatConditions, opLabel, severityLevelName, shownValue } from './detection';
   import { loadAllPages } from './pages';
+  import type { RuleFilter } from './url';
 
   let {
     projectId,
@@ -26,6 +29,8 @@
     canConfigure = false,
     version = 0,
     onedit,
+    filter = '',
+    onfilter,
   }: {
     projectId: string;
     scope: HostScope;
@@ -33,6 +38,8 @@
     version?: number;
     /** Opens the rule editor (null = new rule). */
     onedit: (rule: DetectionRule | null) => void;
+    filter?: RuleFilter;
+    onfilter: (filter: RuleFilter) => void;
   } = $props();
 
   const life = createLifecycle();
@@ -111,7 +118,13 @@
     await load();
   }
 
-  const counts = $derived(DETECTION_ACTIONS.map((a) => ({ ...a, count: rules.filter((r) => r.action === a.value).length })));
+  const FILTER_OPTIONS: ReadonlyArray<{ value: RuleFilter; label: string }> = [
+    { value: '', label: 'All rules' },
+    { value: 'known', label: 'Known programs' },
+  ];
+  const shown = $derived(filter === 'known' ? rules.filter((r) => r.tags?.includes(KNOWN_PROGRAM_TAG)) : rules);
+
+  const counts = $derived(DETECTION_ACTIONS.map((a) => ({ ...a, count: shown.filter((r) => r.action === a.value).length })));
 
   const columns: DataTableColumn<DetectionRule>[] = [
     { key: 'priority', label: 'Priority', align: 'right', width: '5rem' },
@@ -132,13 +145,19 @@
         {#each counts as item, i (item.value)}{i ? ' · ' : ''}{formatNumber(item.count)} {item.label.toLowerCase()}{/each}.
       </p>
     </div>
-    <Button variant="primary" size="sm" disabled={!canConfigure} title={canConfigure ? undefined : noPermission} onclick={() => onedit(null)}>New rule</Button>
+    <div class="tools">
+      <div class="field">
+        <label class="field-label" for="dr-filter">Show</label>
+        <Select id="dr-filter" class="rule-filter" size="sm" options={FILTER_OPTIONS} value={filter} onchange={onfilter} />
+      </div>
+      <Button variant="primary" size="sm" disabled={!canConfigure} title={canConfigure ? undefined : noPermission} onclick={() => onedit(null)}>New rule</Button>
+    </div>
   </div>
 
   {#if total > rules.length}<p class="caption">Showing the first {formatNumber(rules.length)} of {formatNumber(total)} rules (lowest priority numbers first).</p>{/if}
 
   <DataTable
-    rows={rules}
+    rows={shown}
     {columns}
     rowKey={(r) => r.id}
     caption="Detection rules"
@@ -150,8 +169,8 @@
     bind:expandedKeys
     expandLabel={(r) => `Details of ${r.name}`}
     rowClass={(r) => (r.enabled ? undefined : 'is-disabled')}
-    emptyTitle="No detection rules"
-    emptyMessage="Rules suppress known-good activity, raise or lower severity, or tag events as they arrive."
+    emptyTitle={filter === 'known' ? 'No known programs on this host' : 'No detection rules'}
+    emptyMessage={filter === 'known' ? 'Register a program from its incident in Triage with “Mark as known program…”.' : 'Rules suppress known-good activity, raise or lower severity, or tag events as they arrive.'}
   >
     {#snippet cell(rule, column)}
       {#if column.key === 'priority'}
@@ -160,6 +179,11 @@
         <span class="name">{rule.name}</span>
         {#if rule.built_in}<Badge tone="neutral" title="Seeded with the project; disable only">Built-in</Badge>{/if}
         {#if rule.tags?.length}<span class="muted"> · {rule.tags.join(', ')}</span>{/if}
+        {#if rule.tags?.includes(KNOWN_PROGRAM_TAG)}
+          {#each new Set(rule.conditions.filter((c) => c.field === 'exe_path' && (c.op === 'eq' || c.op === 'in')).flatMap((c) => [c.value].flat().map(String))) as path (path)}
+            <ProgramPath {path} onHost />
+          {/each}
+        {/if}
       {:else if column.key === 'action'}
         <Badge tone={categoryTone(rule.action, DETECTION_ACTION_VALUES)}>{DETECTION_ACTIONS.find((a) => a.value === rule.action)?.label ?? rule.action}</Badge>
         {#if rule.severity_override != null && (rule.action === 'escalate' || rule.action === 'downgrade')}
@@ -189,7 +213,7 @@
         {#if rule.description}<p>{rule.description}</p>{/if}
         <dl>
           {#each rule.conditions as condition, i (i)}
-            <div><dt>{fieldLabel(condition.field)}</dt><dd><span class="muted">{opLabel(condition.op)}</span> <code>{Array.isArray(condition.value) ? condition.value.join(', ') : String(condition.value)}</code></dd></div>
+            <div><dt>{fieldLabel(condition.field)}</dt><dd><span class="muted">{opLabel(condition.op)}</span> <code>{shownValue(condition)}</code></dd></div>
           {/each}
           <div><dt>Type</dt><dd>{rule.built_in ? 'Built-in (disable only)' : 'Custom'}</dd></div>
           <div><dt>Created</dt><dd><DateTime value={rule.created_at} /></dd></div>
@@ -204,7 +228,7 @@
 <ConfirmModal
   open={confirmDelete !== null}
   title="Delete detection rule?"
-  message={confirmDelete ? `"${confirmDelete.name}" stops applying to new events from this host. Events it suppressed before stay dropped.` : ''}
+  message={confirmDelete ? `"${confirmDelete.name}" stops applying to new events from this host. ${confirmDelete.action === 'suppress' ? 'Events it suppressed before stay dropped.' : 'Events already stored stay as they are.'}` : ''}
   confirmLabel="Delete rule"
   loading={deleting}
   onconfirm={doDelete}
@@ -223,6 +247,10 @@
 <style>
   .section { display: grid; gap: var(--sp-3); min-width: 0; }
   .head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--sp-3); }
+  .tools { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-3); }
+  .field { display: grid; gap: var(--sp-1); }
+  .field-label { font-size: var(--fs-xs); color: var(--text-muted); }
+  .field :global(.rule-filter) { min-width: 11rem; }
   .section-title { margin: 0; font-size: var(--fs-md); font-weight: var(--fw-semibold); }
   .caption { margin: var(--sp-1) 0 0; font-size: var(--fs-xs); color: var(--text-muted); max-width: 80ch; }
   .name { font-weight: var(--fw-semibold); color: var(--text-primary); margin-right: var(--sp-1); }

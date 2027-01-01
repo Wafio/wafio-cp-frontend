@@ -28,7 +28,7 @@ export const ACCESS_RULE_TYPES: readonly AccessRuleTypeInfo[] = [
   { id: 'allow', label: 'Allowlist', noun: 'Allowed address', description: 'These addresses bypass geo-blocking, the blocklist, port rules and rate limits: on every port, or only on the ports an entry is scoped to. On other ports, and for ICMP, a scoped source meets the normal checks.' },
   { id: 'egress', label: 'Egress blocklist', noun: 'Blocked destination', description: 'Outbound packets to these addresses are dropped at TC egress (exfiltration, C2 callbacks).' },
   { id: 'geo', label: 'Geo-blocking', noun: 'Blocked country', description: 'Inbound packets from these countries are dropped after a GeoIP lookup at XDP.' },
-  { id: 'port', label: 'Port rules', noun: 'Port rule', description: 'Allow, drop or log packets by port, protocol and direction. Ingress at XDP, egress at TC.' },
+  { id: 'port', label: 'Port rules', noun: 'Port rule', description: 'Allow or drop packets by port, protocol and direction. Ingress at XDP, egress at TC. Allow and log lets the packets through as Allow does and counts hits; with Log allowed packets on, a host agent from 2.4.0 also sends an event for each new connection.' },
 ];
 
 export function accessRuleType(id: AccessRuleType): AccessRuleTypeInfo {
@@ -912,7 +912,7 @@ export function addWarnings(request: AccessRuleAdd, ctx: AddContext = {}): strin
           }
         }
       }
-      if (request.type === 'allow') warnings.push(`${which} lets every source bypass inbound filtering; geo-blocking, the blocklist, port rules and rate limits stop applying.`);
+      if (request.type === 'allow') warnings.push(`${which} lets every source bypass inbound filtering: geo-blocking, port rules and rate limits stop applying. A blocklist entry for one address or a smaller range still holds.`);
       if (request.type === 'egress') warnings.push(`${which} blocks every outbound connection, DNS included. Replies to inbound connections, the control-plane connection, DHCP and IPv6 neighbour discovery stay open.`);
       if ((request.type === 'block' || request.type === 'egress') && ctx.conntrack === false) {
         warnings.push('Blocking 0.0.0.0/0 or ::/0 requires connection tracking; turn it on in Settings first (CONNTRACK_REQUIRED).');
@@ -925,13 +925,13 @@ export function addWarnings(request: AccessRuleAdd, ctx: AddContext = {}): strin
   }
   if (request.type === 'port') {
     if (ctx.portPolicy && !ctx.portPolicy.enabled) warnings.push('Port rules are turned off in Settings; this rule is stored but not applied until you turn them on.');
-    if (request.action === 'drop' && request.direction !== 'egress' && request.ports.includes(22)) {
-      warnings.push('Dropping port 22 inbound closes SSH to this host unless your address is allowlisted.');
+    if (request.action === 'drop' && request.direction !== 'egress' && request.ports.some((port) => guardedSSHPorts(ctx.sshPorts).includes(port))) {
+      warnings.push('Dropping the SSH port inbound closes SSH to this host unless your address is allowlisted.');
     }
     if (request.action === 'allow' && request.direction !== 'egress' && request.ttlMs !== undefined && ctx.portPolicy?.default_ingress === 'deny' && request.ports[0] !== 0) {
       warnings.push('An expiring ALLOW rule does not keep SSH open under ingress Deny all; only a permanent TCP ALLOW on the SSH port counts.');
     }
-    if (request.action === 'drop' && request.direction !== 'egress' && request.ttlMs !== undefined && ctx.portPolicy?.default_ingress === 'deny' && request.ports.includes(DEFAULT_SSH_PORT)) {
+    if (request.action === 'drop' && request.direction !== 'egress' && request.ttlMs !== undefined && ctx.portPolicy?.default_ingress === 'deny' && request.ports.some((port) => guardedSSHPorts(ctx.sshPorts).includes(port))) {
       warnings.push('An expiring DROP on the SSH port overrides its ALLOW until it lapses; the control plane refuses it under ingress Deny all (SSH_ALLOW_REQUIRED).');
     }
   }

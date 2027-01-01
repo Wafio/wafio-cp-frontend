@@ -116,7 +116,7 @@ describe('decimal fields', () => {
 });
 
 describe('engine sensitivity', () => {
-  const table = async (rules: Json = {}) => {
+  const table = async (rules: Json = goDefaultRules()) => {
     const html = await render(EngineTable, { form: WafPolicyForm.fromRules(rules) });
     return { html, sensitivity: html.slice(html.indexOf('id="wp-engine-sensitivity"')) };
   };
@@ -129,13 +129,13 @@ describe('engine sensitivity', () => {
     expect(text(html)).toContain('all Balanced');
   });
 
-  test('has a row for each engine that has thresholds and for no other, with the defaults as placeholders', async () => {
+  test('has a row for each engine that has thresholds and for no other, and an empty field says engine value', async () => {
     const { sensitivity } = await table();
     expect(SENSITIVITY_ENGINES.map((meta) => meta.key)).toEqual(['sql', 'xss', 'cmd', 'php', 'python', 'lfi', 'ssrf', 'java', 'nosql', 'ssti', 'xxe', 'deser']);
     expect(sensitivity.match(/<tr/g)?.length).toBe(2 * (1 + SENSITIVITY_ENGINES.length));
     for (const meta of SENSITIVITY_ENGINES) {
-      expect(sensitivity).toMatch(new RegExp(`id="wp-semantic-${meta.key}-block"[^>]*placeholder="${meta.defaultBlock}"`));
-      expect(sensitivity).toMatch(new RegExp(`id="wp-semantic-${meta.key}-soft"[^>]*placeholder="${meta.defaultSoft}"`));
+      expect(sensitivity).toMatch(new RegExp(`id="wp-semantic-${meta.key}-block"[^>]*placeholder="engine value"`));
+      expect(sensitivity).toMatch(new RegExp(`id="wp-semantic-${meta.key}-soft"[^>]*placeholder="engine value"`));
     }
     for (const key of ['ldap', 'proto_pollution', 'jwt', 'graphql', 'header_injection', 'open_redirect', 'prompt_injection', 'anomaly']) {
       expect(sensitivity).not.toContain(`wp-semantic-${key}-`);
@@ -167,7 +167,9 @@ describe('engine sensitivity', () => {
     expect(pairs('strict')).toEqual({ sql: [3.2, 2], xss: [3, 1.8], cmd: [2.6, 1.3], php: [2.6, 1.3], python: [2.6, 1.3], lfi: [3.2, 1.2], ssrf: [2, 1.2], java: [2.6, 1.3], nosql: [2.4, 1.2], ssti: [2.4, 1.4], xxe: [2, 1.2], deser: [2, 1.2] });
     expect(pairs('relaxed')).toEqual({ sql: [5, 3.1], xss: [4.8, 2.8], cmd: [4, 2], php: [4, 2], python: [4, 2], lfi: [4, 1.9], ssrf: [3.1, 1.9], java: [4, 2], nosql: [3.8, 1.9], ssti: [3.8, 2.2], xxe: [3.1, 1.9], deser: [3.1, 1.9] });
     const sql = SENSITIVITY_ENGINES[0];
-    expect(sensitivityLevelOf(sql, null, undefined)).toBe('balanced');
+    expect(sensitivityLevelOf(sql, null, undefined)).toBe('own');
+    expect(sensitivityLevelOf(sql, 4, null)).toBe('custom');
+    expect(sensitivityLevelOf(sql, 4, 2.5)).toBe('balanced');
     expect(sensitivityLevelOf(sql, 3.2, 2)).toBe('strict');
     expect(sensitivityLevelOf(sql, 5, 3.1)).toBe('relaxed');
     expect(sensitivityLevelOf(sql, 3.5, 2.5)).toBe('custom');
@@ -175,26 +177,40 @@ describe('engine sensitivity', () => {
     const levels = sensitivity.slice(0, sensitivity.indexOf('id="wp-engine-evidence"'));
     expect(text(levels)).toContain('Custom: block 3.5, soft 2.5');
     expect(levels.match(/value="strict"[^>]*checked/g)?.length).toBe(1);
-    expect(levels.match(/value="balanced"[^>]*checked/g)?.length).toBe(SENSITIVITY_ENGINES.length - 2);
+    // The other ten engines are not named: they run on their own values, which is no level.
+    expect(levels.match(/value="balanced"[^>]*checked/g)).toBeNull();
+    expect(text(levels).match(/this policy names none, and the engine uses its own/g)?.length).toBe(SENSITIVITY_ENGINES.length - 2);
+  });
+
+  test('a policy without evidence values keeps having none after a save, and a stored 0 stays', () => {
+    const none = { geo: { block_ips: ['203.0.113.7'] } };
+    expect(saved(draftFromRules(none), none)).not.toHaveProperty('semantic_policies');
+    const zero = { semantic_policies: { sql: { block_threshold: 0, soft_threshold: 0 } } };
+    const draft = draftFromRules(zero);
+    expect(sensitivityLevelOf(SENSITIVITY_ENGINES[0], draft.semantic.sql.block, draft.semantic.sql.soft)).toBe('own');
+    expect((saved(draft, zero).semantic_policies as Record<string, Json>).sql).toMatchObject({ block_threshold: 0, soft_threshold: 0 });
   });
 
   test('shows a stored value with a decimal point and counts the engines that differ', async () => {
-    const { html, sensitivity } = await table({ semantic_policies: { sql: { block_threshold: 3.5, soft_threshold: 2.5 } } });
+    const rules = goDefaultRules();
+    (rules.semantic_policies as Record<string, Json>).sql = { block_threshold: 3.5, soft_threshold: 2.5 };
+    const { html, sensitivity } = await table(rules);
     expect(sensitivity).toMatch(/id="wp-semantic-sql-block"[^>]*value="3.5"/);
-    expect(text(html)).toContain('1 engine changed');
+    expect(text(html)).toContain('1 engine not Balanced');
   });
 
-  test('reset puts every threshold back to its default and an empty field counts as the default', () => {
+  test('reset sets every engine to Balanced and an empty field is saved as the value of the engine', () => {
     const draft = draftFromRules({ semantic_policies: { sql: { block_threshold: 9, soft_threshold: 1 }, xss: { block_threshold: 2 } } });
-    expect(customSensitivityCount(draft)).toBe(2);
+    expect(customSensitivityCount(draft)).toBe(SENSITIVITY_ENGINES.length);
     resetSensitivity(draft);
     expect(customSensitivityCount(draft)).toBe(0);
     expect(draft.semantic.sql).toMatchObject({ block: 4, soft: 2.5 });
     draft.semantic.sql.block = null;
     draft.semantic.sql.soft = null;
-    expect(customSensitivityCount(draft)).toBe(0);
-    const out = (saved(draft, {}).semantic_policies as Record<string, Json>).sql;
-    expect(out).toMatchObject({ block_threshold: 4, soft_threshold: 2.5 });
+    expect(customSensitivityCount(draft)).toBe(1);
+    expect((saved(draft, {}).semantic_policies as Record<string, Json>).sql ?? {}).not.toHaveProperty('block_threshold');
+    const stored = { semantic_policies: { sql: { block_threshold: 9, soft_threshold: 1 } } };
+    expect((saved(draft, stored).semantic_policies as Record<string, Json>).sql).toMatchObject({ block_threshold: 0, soft_threshold: 0 });
   });
 
   test('a value that is not a number, out of range or a soft value above the block value is reported next to its field', () => {

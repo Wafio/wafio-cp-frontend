@@ -41,10 +41,10 @@ export const SEMANTIC_ENGINES: readonly SemanticEngineMeta[] = [
   { key: 'proto_pollution', label: 'Prototype pollution', defaultBlock: 0, defaultSoft: 0, switchOnly: true, summary: 'Keys that change the prototype of an object.' },
   { key: 'jwt', label: 'JWT attacks', defaultBlock: 0, defaultSoft: 0, switchOnly: true, summary: 'Forged or tampered JWT headers.' },
   { key: 'graphql', label: 'GraphQL introspection and batch limit', defaultBlock: 0, defaultSoft: 0, switchOnly: true, summary: 'Blocks a batch over the operation limit. Introspection queries are only logged.', offNote: 'A batch over the limit is no longer blocked and introspection is no longer logged.' },
-  { key: 'header_injection', label: 'Header and line-break injection', defaultBlock: 0, defaultSoft: 0, switchOnly: true, summary: 'Blocks a mail or cache command behind a line break, and a header behind an encoded one. A header behind a plain line break is only logged.', offNote: 'Line breaks that inject a header or a command are no longer blocked or logged.' },
+  { key: 'header_injection', label: 'Header and line-break injection', defaultBlock: 0, defaultSoft: 0, switchOnly: true, summary: 'Blocks a mail or cache command behind a line break, and a header behind an encoded one. In the address, a header such as Location or Set-Cookie behind a plain line break is blocked too; in a request body it is only logged.', offNote: 'Line breaks that inject a header or a command are no longer blocked or logged.' },
   { key: 'open_redirect', label: 'Open redirect', defaultBlock: 0, defaultSoft: 0, switchOnly: true, summary: 'Logs redirect parameters that name another site. It never blocks.', offNote: 'Open redirects are no longer logged.' },
-  { key: 'prompt_injection', label: 'Prompt injection', defaultBlock: 0, defaultSoft: 0, switchOnly: true, summary: 'Blocks instructions aimed at a language model on its chat paths. Anywhere else they are only logged.', offNote: 'Chat paths of language models are no longer blocked.' },
-  { key: 'anomaly', label: 'Anomalies and scanners', defaultBlock: 0, defaultSoft: 0, switchOnly: true, summary: 'Blocks scanner User-Agents. Control characters, odd long values and unseen query parameters are only logged.', offNote: 'Scanner User-Agents are no longer blocked, and the list of known query parameters keeps learning.' }
+  { key: 'prompt_injection', label: 'Prompt injection', defaultBlock: 0, defaultSoft: 0, switchOnly: true, summary: 'Blocks instructions aimed at a language model in the address of a chat path. In a request body, and on any other path, they are only logged.', offNote: 'Instructions aimed at a language model are no longer blocked or logged.' },
+  { key: 'anomaly', label: 'Anomalies and scanners', defaultBlock: 0, defaultSoft: 0, switchOnly: true, summary: 'Blocks scanner User-Agents. Control characters, odd long values and unseen query parameters are only logged.', offNote: 'Scanner User-Agents are no longer blocked here, only by Bad bots under Monitoring, and the list of known query parameters keeps learning.' }
 ];
 
 /**
@@ -86,10 +86,7 @@ export type StoredEngineAction = 'block' | 'log';
 /**
  * Engines of which no detection blocks a request: they only record a LOG decision, so Block and Log only mean the same
  * for them and the editor offers one choice, Log. Every other engine can block, and a few of those also log a weaker
- * kind (see the sentence of each). Read from the agent source: wafio-agent-waf, crates/engine/src/fastscan.rs
- * scan_window, where only open redirect (15) produces no block result, and the three other engines with only a soft
- * result there block elsewhere (graphql batch limit and anomaly scanner User-Agents in crates/application/src/analyze.rs,
- * prompt injection on a chat path at analyze.rs:996). tests/engine-actions.test.ts pins this list.
+ * kind (see the sentence of each). tests/engine-actions.test.ts pins this list.
  */
 export const LOG_ONLY_ENGINES: readonly SemanticKey[] = ['open_redirect'];
 
@@ -181,10 +178,9 @@ export function engineStateOf(rule: Pick<PathRuleDraft, 'semanticOverride'>, key
 
 /** A path entry that starts from the policy's values, so a choice for the path does not move thresholds. */
 function entryFromPolicy(policy: Pick<PolicyDraft, 'semantic'>, key: SemanticKey, disabled: boolean): SemanticOverrideDraft {
-  const meta = semanticMeta(key);
-  const global = policy.semantic[key];
-  if (meta.switchOnly) return { disabled, block: null, soft: null };
-  return { disabled, block: global.block ?? meta.defaultBlock, soft: global.soft ?? meta.defaultSoft };
+  if (semanticMeta(key).switchOnly) return { disabled, block: null, soft: null };
+  const { block, soft } = policy.semantic[key];
+  return { disabled, block, soft };
 }
 
 /**
@@ -230,7 +226,8 @@ export function pathEnginesLogOnly(rule: Pick<PathRuleDraft, 'semanticOverride'>
  * (tuning is applied after the override, so a skip wins). Skipping every engine is "inspection off", not counted here.
  */
 export function pathEnginesOff(rule: Pick<PathRuleDraft, 'semanticOverride' | 'tuning'>): SemanticKey[] {
-  const skipped = new Set(rule.tuning.effect.skip_semantic);
+  // An exemption for fields turns no engine off.
+  const skipped = new Set(rule.tuning.target === 'fields' ? [] : rule.tuning.effect.skip_semantic);
   return SEMANTIC_ENGINES.filter((meta) => rule.semanticOverride[meta.key]?.disabled === true || skipped.has(meta.key)).map((meta) => meta.key);
 }
 

@@ -1,3 +1,4 @@
+import { toast } from '../stores/toast';
 import { ENV_API_BASE, getBase } from './internal';
 import { getToken, handleUnauthorized, isSessionExpired, parseRetryAfter } from './session';
 
@@ -41,6 +42,9 @@ export interface ApiError {
   agent?: string;
   /** 409 FEATURE_UNSUPPORTED: the parts the agent cannot run. */
   parts?: string[];
+  /** 400 INVALID_CONNECTION_LIMIT: the range the server accepts. */
+  min?: number;
+  max?: number;
 }
 
 /** Result shape of every call in this module. */
@@ -84,7 +88,19 @@ function httpError(res: Response, body: any, code: string | undefined): ApiError
     feature: typeof body?.feature === 'string' ? body.feature : undefined,
     agent: typeof body?.agent === 'string' ? body.agent : undefined,
     parts: Array.isArray(body?.parts) ? body.parts.filter((part: unknown): part is string => typeof part === 'string') : undefined,
+    min: typeof body?.min === 'number' ? body.min : undefined,
+    max: typeof body?.max === 'number' ? body.max : undefined,
   };
+}
+
+let bundleToast = '';
+
+/** A save that leaves a WAF agent over its size limit is still a success, so every caller would only say "Saved". */
+function showBundleWarning(body: { bundle_warning?: unknown } | null) {
+  if (typeof body?.bundle_warning !== 'string') return;
+  toast.dismiss(bundleToast);
+  bundleToast = toast.warning(body.bundle_warning, 'Agent gets no changes', 0);
+  delete body.bundle_warning;
 }
 
 export async function api<T>(
@@ -132,5 +148,6 @@ export async function api<T>(
   if (!['GET', 'HEAD'].includes(method) && (!body || Array.isArray(body) || Object.keys(body).length === 0)) {
     return { error: { kind: 'protocol', status: res.status, error: 'Server did not confirm the operation' } };
   }
+  showBundleWarning(body);
   return { data: body as T };
 }

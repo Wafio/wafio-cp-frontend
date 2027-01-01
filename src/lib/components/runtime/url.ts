@@ -12,11 +12,13 @@ import { parseMinSeverity, type EnforcementFacet, type FacetFilters, type TraceF
 import type { ReadonlyURLSearchParams } from '$app/state';
 
 export type RuntimeTab = 'triage' | 'explore' | 'policies' | 'agent';
-export type PolicySection = 'enforcement' | 'detection' | 'correlations' | 'templates';
+export type PolicySection = 'enforcement' | 'detection' | 'correlations' | 'templates' | 'services';
 export type ExploreSource = 'events' | 'enforcement';
 /** Triage queue status filter; '' = every status. */
 export type IncidentStatusFilter = 'unresolved' | 'open' | 'acknowledged' | 'resolved' | '';
 export type IncidentScope = 'host' | 'all';
+/** Detection rules list filter; '' = every rule. */
+export type RuleFilter = 'known' | '';
 
 const INCIDENT_STATUSES: readonly IncidentStatusFilter[] = ['unresolved', 'open', 'acknowledged', 'resolved'];
 export const DEFAULT_INCIDENT_STATUS: IncidentStatusFilter = 'unresolved';
@@ -43,6 +45,7 @@ export const POLICY_SECTIONS: readonly TabItem[] = [
   { id: 'detection', label: 'Detection' },
   { id: 'correlations', label: 'Correlations' },
   { id: 'templates', label: 'Templates' },
+  { id: 'services', label: 'Services' },
 ];
 
 const TRACE_FILTER_PARAMS: Record<TraceFacet, string> = {
@@ -85,6 +88,8 @@ export interface RuntimeUrlState {
   incidentStatus: IncidentStatusFilter;
   /** Triage queue scope (`?iscope=all`, default this host). */
   incidentScope: IncidentScope;
+  /** Detection rules list narrowed to known programs (`?rules=known`). */
+  ruleFilter: RuleFilter;
 }
 
 export function readRuntimeUrl(search: ReadonlyURLSearchParams | string): RuntimeUrlState {
@@ -111,6 +116,7 @@ export function readRuntimeUrl(search: ReadonlyURLSearchParams | string): Runtim
     technique: p.get('technique')?.trim() ?? '',
     incidentStatus: parseIncidentStatus(p.get('istatus')),
     incidentScope: p.get('iscope') === 'all' ? 'all' : 'host',
+    ruleFilter: p.get('rules') === 'known' ? 'known' : '',
   };
 }
 
@@ -126,6 +132,7 @@ export type RuntimeUrlPatch = Partial<{
   technique: string | null;
   incidentStatus: IncidentStatusFilter;
   incidentScope: IncidentScope;
+  ruleFilter: RuleFilter;
 }>;
 
 function setOrDelete(p: URLSearchParams, key: string, value: string | null | undefined, defaultValue = ''): void {
@@ -155,6 +162,7 @@ export function runtimeSearch(search: ReadonlyURLSearchParams | string, patch: R
   if (patch.technique !== undefined) setOrDelete(p, 'technique', patch.technique);
   if (patch.incidentStatus !== undefined) setOrDelete(p, 'istatus', patch.incidentStatus === '' ? 'all' : patch.incidentStatus, DEFAULT_INCIDENT_STATUS);
   if (patch.incidentScope !== undefined) setOrDelete(p, 'iscope', patch.incidentScope, 'host');
+  if (patch.ruleFilter !== undefined) setOrDelete(p, 'rules', patch.ruleFilter);
   const text = p.toString();
   return text ? `?${text}` : '';
 }

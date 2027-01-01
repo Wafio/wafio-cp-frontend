@@ -141,8 +141,8 @@ function switchState(s: TraceStatus, reason: NonNullable<TraceStatus['kill_block
   if (choice === false && hostOn) return view('Turning off: waiting for the agent. Policies may still block.', wait);
   if (!checked) return view('Off: Kill policies only kill, after the operation has run.', 'Turning it on needs no restart. You see first which policies start to block.');
   if (s.lsm_state === 'failed') {
-    const retry = canManage ? 'To try again, turn this off and on.' : 'To try again, a project owner turns this off and on.';
-    return view('On, but not working: the kernel part did not load. Kill policies only kill.', `The agent log has the reason: \`journalctl -u wafio-host-agent\`. ${retry}`);
+    const retry = canManage ? 'If this stays, turn this off and on.' : 'If this stays, a project owner turns this off and on.';
+    return view('On, but not working: the kernel did not take the blocking, or not its newest policies. Kill policies may only kill.', `The agent log has the reason: \`journalctl -u wafio-host-agent\`. ${retry}`);
   }
   if (s.lsm_state === 'missing_object') {
     return view('On, but not working: wafio_lsm.o is missing on the server. Kill policies only kill.', 'Install the host agent again from its bundle, which holds this file.');

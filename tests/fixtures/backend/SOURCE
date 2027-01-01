@@ -1,7 +1,11 @@
 # Copies of the JSON files in wafio-cp-backend test/frontend-fixtures/. Go tests there (internal/application,
 # internal/domain, internal/engine) fail when a file no longer matches the code. After a backend change, rewrite them with
 #   WAFIO_UPDATE_FRONTEND_FIXTURES=1 go test ./internal/application ./internal/domain ./internal/engine -run TestFrontend
-# and copy the files here. scripts/ci-local.sh compares both sets when wafio-cp-backend sits next to this repo.
+# and copy the files here. known-program.json is edited by hand instead: a test here checks that the dashboard builds
+# those rules, a Go test there checks what they do. scripts/ci-local.sh compares both sets when wafio-cp-backend sits next to this repo.
+# policy-absent-keys.json and proxy-absent-keys.json are edited by hand: what a key means when a stored policy, or the
+# proxy settings of an application, lack it; tests here, there and in wafio-agent-waf read them.
+# browser-user-agents.json is a copy of browserUserAgents in internal/engine/good_bots.go.
 repo: Wafio/wafio-cp-backend
 path: test/frontend-fixtures/
-files: correlation.json defaults.json delivery-checks.json maintenance.json tls-checks.json trace-keep-names.json
+files: browser-user-agents.json correlation.json defaults.json delivery-checks.json known-program.json maintenance.json policy-absent-keys.json proxy-absent-keys.json tls-checks.json trace-keep-names.json

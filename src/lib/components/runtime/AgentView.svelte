@@ -9,7 +9,7 @@
   import { untrack } from 'svelte';
   import { correlationSummary, enforcementSummary, killCandidatesLost, priorityRingSummary, protectedSummary, traceLossBreakdown, traceLossNotice } from '#lib/trace-status.js';
   import { telemetryRows, telemetrySummary } from '#lib/telemetry-status.js';
-  import { getTraceConfig, listPolicies, updateTraceConfig, type TraceConfig, type TraceEventTypeInfo, type TraceStats, type TraceStatus } from '#lib/api.js';
+  import { getTraceConfig, listPolicies, updateTraceConfig, type EnforcementPolicy, type TraceConfig, type TraceEventTypeInfo, type TraceStats, type TraceStatus } from '#lib/api.js';
   import { createDirtyTracker } from '#lib/dirty.svelte.js';
   import { formatBytes, formatDuration, formatNumber, formatPercent } from '#lib/format.js';
   import { createLifecycle, type HostScope } from '#lib/host-scope.svelte.js';
@@ -25,7 +25,7 @@
   import StatusDot from '#lib/components/ui/StatusDot.svelte';
   import Switch from '#lib/components/ui/Switch.svelte';
   import KillBlocking from './KillBlocking.svelte';
-  import { MIN_SEVERITY_CHOICES, hasEnforcingPolicies, traceConfigLosses, traceConfigSaveTier } from './policy';
+  import { MIN_SEVERITY_CHOICES, hasEnforcingPolicies, policiesLosingEvents, runsInKernel, traceConfigLosses, traceConfigSaveTier } from './policy';
 
   let {
     projectId,
@@ -62,7 +62,7 @@
   let loadError = $state<string | null>(null);
   let saving = $state(false);
   let saveError = $state<string | null>(null);
-  let enforcing = $state(false);
+  let policies = $state.raw<EnforcementPolicy[]>([]);
   let confirm = $state<'typed' | 'simple' | null>(null);
 
   const dirty = createDirtyTracker(() => config);
@@ -74,7 +74,7 @@
 
   async function load() {
     loadError = null;
-    const [cfg, policies] = await Promise.all([getTraceConfig(projectId, scope.agentId, scope.hostId), listPolicies(projectId, scope.agentId, scope.hostId)]);
+    const [cfg, stored] = await Promise.all([getTraceConfig(projectId, scope.agentId, scope.hostId), listPolicies(projectId, scope.agentId, scope.hostId)]);
     if (stale()) return;
     if (cfg.error || !cfg.data) {
       loadError = cfg.error?.error ?? 'The trace configuration could not be loaded.';
@@ -83,7 +83,7 @@
     config = { ...emptyConfig(), ...cfg.data, event_types: [...(cfg.data.event_types ?? [])] };
     dirty.reset();
     loaded = true;
-    enforcing = hasEnforcingPolicies(policies.data ?? []);
+    policies = stored.data ?? [];
   }
 
   $effect(() => {
@@ -92,7 +92,9 @@
 
   const allTypes = $derived(eventTypes.map((t) => t.name));
   const baseline = $derived(dirty.baseline);
-  const tier = $derived(loaded ? traceConfigSaveTier(baseline, config, allTypes, enforcing) : 'none');
+  const losing = $derived(loaded ? policiesLosingEvents(baseline, config, allTypes, policies) : []);
+  const kernelKills = $derived(policies.some((policy) => runsInKernel(policy) && hasEnforcingPolicies([policy])));
+  const tier = $derived(loaded ? traceConfigSaveTier(baseline, config, allTypes, hasEnforcingPolicies(policies), hasEnforcingPolicies(losing)) : 'none');
   const losses = $derived(loaded ? traceConfigLosses(baseline, config, allTypes) : []);
   const allSelected = $derived(!config.event_types?.length);
 
@@ -187,7 +189,9 @@
         <div><dt>Agent ID</dt><dd><code>{scope.agentId ?? 'n/a'}</code></dd></div>
       </dl>
       {#if !status.running}
-        <Alert tone="warning" compact message="Tracing is not running on this host. Enable it below, or start the agent with runtime tracing (--trace)." />
+        <Alert tone="warning" compact message={loaded && baseline.enabled
+          ? 'Tracing is enabled but not running on this host. Check that the agent was started with runtime tracing (--trace), and its log for the reason.'
+          : 'Tracing is not running on this host. Enable it below, or start the agent with runtime tracing (--trace).'} />
       {/if}
     {/if}
   </section>
@@ -294,7 +298,8 @@
           <Switch bind:checked={config.filter_self} label="Ignore the agent's own activity" />
           <div class="field">
             <label class="label" for="trace-min-severity">Minimum severity to capture</label>
-            <Select id="trace-min-severity" class="min-severity" options={MIN_SEVERITY_CHOICES} bind:value={config.min_severity} />
+            <Select id="trace-min-severity" class="min-severity" options={MIN_SEVERITY_CHOICES} bind:value={config.min_severity} aria-describedby="trace-min-severity-hint" />
+            <p class="muted" id="trace-min-severity-hint">The severity the kernel gives an event, before detection rules raise it. A normal program start is info, or low for root: above that, service alerts and most policies stop.</p>
           </div>
         </fieldset>
 
@@ -344,7 +349,8 @@
 >
   <div class="confirm-body">
     <p>This configuration stops capturing {losses.join('; ') || 'some activity'}.</p>
-    {#if !config.enabled && enforcing}<p>Kill policies are enabled on this host; they stop enforcing while tracing is off.</p>{/if}
+    {#if losing.length}<p>These enabled policies lose events they match on, Kill included: <strong>{losing.map((policy) => policy.name).join(', ')}</strong>.</p>{/if}
+    {#if !config.enabled && kernelKills}<p>Policies with Enforce in the kernel keep running and killing. Turn them off under Policies.</p>{/if}
     <p>Activity that is not captured cannot raise incidents, trigger policies or appear in Explore.</p>
   </div>
 </ConfirmModal>

@@ -57,6 +57,16 @@ describe('firewall error states are not "no data"', () => {
     expect(ok).toContain('No packet events yet');
   });
 
+  test('the tiles say when they were counted, and their drop total is the live one', async () => {
+    const drops = (blocklist: number) => ({ blocklist, syn_flood: 0, rate_limit: 0, geo_block: 0, port_scan: 0, port_policy: 0, egress: 0 });
+    const analytics = { range: '24h', since: null, generated_at: '2026-01-02T03:04:05Z', drops_current: drops(0), drops_previous: drops(0), total_current: 0, total_previous: 100, unique_ips: 0, countries_count: 0, active_rules: 1, attack_origins: [], peak_hours: [], agents: [] };
+    const html = await render('../src/lib/components/firewall/FirewallOverview.svelte', { ...overviewProps, analytics, dropsSummary: drops(7337) });
+    expect(html.match(/As of/g)).toHaveLength(2);
+    expect(html.indexOf('As of')).toBeLessThan(html.indexOf('Blocked sources'));
+    expect(html).toContain('>7,337</span>');
+    expect(html).toContain('+7,237 vs previous period');
+  });
+
   test('the firewall page records per-request errors and clears figures of an old range', () => {
     const page = src('routes/projects/[id]/host/firewall/+page.svelte');
     expect(page).toContain('topIPsError = topRes.error');
@@ -247,6 +257,7 @@ describe('toast timers', () => {
     toast.clear();
     const html = await render('../src/lib/components/ui/ToastContainer.svelte', {});
     expect(html).toMatch(/<div class="sr-only" role="status" aria-live="polite" aria-atomic="true">/);
+    expect(html).toMatch(/<div class="toast-viewport[^"]*" role="region" aria-label="Notifications">/);
     const container = src('lib/components/ui/ToastContainer.svelte');
     const markup = container.slice(container.indexOf('</script>'));
     expect(markup.match(/aria-live=/g)).toHaveLength(1);

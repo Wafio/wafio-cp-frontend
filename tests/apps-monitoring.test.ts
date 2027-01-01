@@ -12,7 +12,7 @@ import {
 } from '../src/lib/components/apps/geo';
 import { axisTimeLabel, buildTimeline, deltaText, nearestBucket, periodDelta, spansMultipleDays } from '../src/lib/components/apps/timeline';
 import { formatDateTime } from '../src/lib/format';
-import { groupBlockEntries, reasonLabel, unblockOperationText } from '../src/lib/components/apps/block-window';
+import { groupBlockEntries, reasonLabel, unblockOperationText, unblockRequestedText } from '../src/lib/components/apps/block-window';
 import {
   appHref,
   appTabSearch,
@@ -184,6 +184,9 @@ describe('block window grouping', () => {
     expect(ip.persistent).toBe(true);
     expect(ip.unblock).toBe('pending');
     expect(ip.operations.map((op) => op.command_id)).toEqual(['c', 'd']);
+    const sent = { command_id: 'c', status: 'pending', expires_at: '' } as const;
+    expect(unblockRequestedText([sent, undefined])).not.toContain('firewall');
+    expect(unblockRequestedText([sent, { ...sent, host_firewall: true }])).toContain('Allowlist entry in the host firewall');
     expect(unblockOperationText({ command_id: 'c', status: 'failed', error: 'agent offline', expires_at: '' })).toBe('failed · agent offline (command c)');
     expect(groups[0].operations).toEqual([]);
     expect(groups[0].persistent).toBe(true);

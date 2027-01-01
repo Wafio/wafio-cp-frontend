@@ -27,7 +27,12 @@
 <script lang="ts">
   import './waf-policy/policy.css';
   import { onMount, tick, untrack } from 'svelte';
-  import { getCountryCodes, type ConfigSecretFlags } from '#lib/api.js';
+  import { getCountryCodes, type BotProgram, type ConfigSecretFlags } from '#lib/api.js';
+  import { goodBotFor } from './apps/bot-card';
+  import GoodBotEditor from './waf-policy/GoodBotEditor.svelte';
+  import type { GoodBotDraft } from './waf-policy/draft';
+  import { MAX_GOOD_BOTS } from './waf-policy/good-bots';
+  import KeyRevealModal from './KeyRevealModal.svelte';
   import { hasRedactedSecrets } from '#lib/secret-redaction.js';
   import { policySaveError, type PolicySaveError } from './waf-policy/save-errors';
   import { toast } from '#lib/stores/toast.js';
@@ -46,6 +51,7 @@
   import AccessSection from './waf-policy/AccessSection.svelte';
   import RateLimitSection from './waf-policy/RateLimitSection.svelte';
   import BotSection from './waf-policy/BotSection.svelte';
+  import GoodBotsSection from './waf-policy/GoodBotsSection.svelte';
   import ChallengeSection from './waf-policy/ChallengeSection.svelte';
   import IpReputationSection from './waf-policy/IpReputationSection.svelte';
   import ContentScanSection from './waf-policy/ContentScanSection.svelte';
@@ -79,6 +85,11 @@
     navigationGuard?: boolean;
     /** Credential flags from the config read (secrets_redacted, *_set). */
     secretFlags?: ConfigSecretFlags | null;
+    /** A program of the Bad bots card: its good bot editor opens once, filled in. */
+    goodBotSeed?: BotProgram | null;
+    ongoodbotseeded?: () => void;
+    /** An assigned agent does not know keys of this policy yet. */
+    agentBehind?: boolean;
   }
 
   let {
@@ -97,7 +108,10 @@
     title = 'WAF policy',
     heading = true,
     navigationGuard = true,
-    secretFlags = null
+    secretFlags = null,
+    goodBotSeed = null,
+    ongoodbotseeded = undefined,
+    agentBehind = false,
   }: Props = $props();
 
   const form = new WafPolicyForm(
@@ -138,6 +152,7 @@
   // while the save was in flight are kept instead of being reloaded away.
   let loadedRules = untrack(() => initialRules);
   let lastSaved: { json: string } | null = null;
+  let reloads = 0;
   $effect.pre(() => {
     const rules = initialRules;
     if (rules === loadedRules) return;
@@ -148,6 +163,7 @@
         return;
       }
       form.load(rules);
+      reloads++;
       saveError = null;
     });
   });
@@ -201,6 +217,7 @@
     if (isReadonly || saving) return;
     form.submitted = true;
     saveError = null;
+    form.refuse(null);
     if (form.issues.length > 0) {
       reviewOpen = false;
       await tick();
@@ -211,6 +228,7 @@
     // Baseline after success: the draft as saved, not edits typed while saving.
     const savedDraft = form.snapshot();
     lastSaved = { json: JSON.stringify(rules) };
+    const reloadsBefore = reloads;
     saving = true;
     let result: SaveResult;
     try {
@@ -225,14 +243,16 @@
     if (result && result.error) {
       lastSaved = null;
       saveError = policySaveError(result.error, result.code, result.status);
+      form.refuse(result.error);
       return;
     }
-    form.markSaved(rules, savedDraft);
-    reviewOpen = false;
-    toast.success('Policy saved. Agents apply it on their next configuration update.');
     // The page echoes the saved rules before onSave resolves; later new rules always reload.
     await tick();
     lastSaved = null;
+    // Rules that differ from the sent ones reloaded the form, which then shows what is saved.
+    if (reloads === reloadsBefore) form.markSaved(rules, savedDraft);
+    reviewOpen = false;
+    toast.success('Policy saved. Agents apply it on their next configuration update.');
   }
 
   async function reload() {
@@ -260,6 +280,24 @@
     const el = document.getElementById(sectionDomId(section));
     el?.scrollIntoView({ block: 'start' });
     document.getElementById(`${sectionDomId(section)}-title`)?.focus({ preventScroll: true });
+  }
+
+  let seeded = $state<GoodBotDraft | null>(null);
+  let reveal = $state<{ name: string; header: string; secret: string } | null>(null);
+  onMount(() => {
+    if (!goodBotSeed) return;
+    if (isReadonly) toast.info('This policy is read-only here, so no good bot can be added.');
+    else if (form.draft.bot.goodBots.length >= MAX_GOOD_BOTS) toast.error(`The limit is ${MAX_GOOD_BOTS} good bots.`, 'Good bot not added');
+    else seeded = goodBotFor(goodBotSeed, form.draft.bot.goodBots);
+    ongoodbotseeded?.();
+  });
+
+  async function addSeeded(bot: GoodBotDraft, secret: string) {
+    form.draft.bot.goodBots.push(bot);
+    seeded = null;
+    if (secret) reveal = { name: bot.name, header: bot.headerName, secret };
+    toast.info('Save the policy to use it.', `${bot.name} added to Good bots`);
+    await showSection('good-bots');
   }
 
   async function jumpTo(issue: PolicyIssue) {
@@ -319,12 +357,13 @@
       <AccessSection {form} readonly={isReadonly} {countries} />
       <RateLimitSection {form} readonly={isReadonly} />
       <BotSection {form} readonly={isReadonly} />
+      <GoodBotsSection {form} readonly={isReadonly} {projectId} {appId} />
       <IpReputationSection {form} readonly={isReadonly} />
       <ChallengeSection {form} readonly={isReadonly} />
       <ContentScanSection {form} readonly={isReadonly} />
       <SsrfSection {form} readonly={isReadonly} />
       {#if appId}<WebSocketSection {form} readonly={isReadonly} />{/if}
-      <PathRulesSection {form} readonly={isReadonly} />
+      <PathRulesSection {form} readonly={isReadonly} {agentBehind} />
       {#if projectId && appId}<CustomRulesSummary {form} {projectId} {appId} />{/if}
       <ResponsesSection {form} readonly={isReadonly} />
       <IntegrationsSection {form} readonly={isReadonly} />
@@ -365,6 +404,19 @@
   onconfirm={() => answerPrompt(true)}
   onclose={() => answerPrompt(false)}
 />
+
+{#if seeded}
+  <GoodBotEditor bot={seeded} isNew={!seeded.known} readonly={false} onapply={addSeeded} onclose={() => (seeded = null)} />
+{/if}
+
+{#if reveal}
+  <KeyRevealModal
+    title="Secret of {reveal.name}"
+    description="The program sends it in the header {reveal.header}. It works once you save the policy."
+    value={reveal.secret}
+    onclose={() => (reveal = null)}
+  />
+{/if}
 
 <style>
   .wp-form { display: flex; flex-direction: column; gap: var(--sp-5); min-width: 0; }

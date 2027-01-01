@@ -19,7 +19,7 @@ const NS_PER_SECOND = 1_000_000_000;
 const UNIT_SECONDS: Record<DurationUnit, number> = { s: 1, min: 60 };
 
 export const CORRELATION_ENTITIES = [
-  { value: 'process', label: 'Process', help: 'Stages must come from the same process (the same PID and start time).' },
+  { value: 'process', label: 'Process', help: 'Stages must come from the same process (the same PID and start time). A step done by a program it starts, such as chmod run from a shell, does not count.' },
   { value: 'cgroup', label: 'Container / cgroup', help: 'Stages may come from any process in the same cgroup (container).' },
 ] as const;
 
@@ -184,7 +184,7 @@ export function emptyChainDraft(): ChainDraft {
 export function exampleChainDraft(): ChainDraft {
   return {
     name: 'Web shell drop chain',
-    description: 'A file written under /tmp or /dev/shm is made executable and then run by a web server child.',
+    description: 'One process started by the web server opens a file under /tmp or /dev/shm, makes a file executable and then runs a program in its own place.',
     entity: 'process',
     action: 'escalate',
     span: 5,

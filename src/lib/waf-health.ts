@@ -104,3 +104,9 @@ export function healthPanicked(a: FleetAgent): boolean {
 export function rulesNotApplied(a: FleetAgent): number {
   return (num(a, 'script_rules_rejected_total') ?? 0) + (num(a, 'regex_rules_dropped_total') ?? 0);
 }
+
+/** The size is rounded up and the limit down, so a few bytes over never reads as two equal numbers. */
+export function bundleOverLimitText({ size, limit }: NonNullable<FleetAgent['bundle_over_limit']>): string {
+  const mb = (hundredths: number) => `${(hundredths / 100).toFixed(2)} MB`;
+  return `Its settings are ${mb(Math.ceil(size / 1e4))} and the agent accepts ${mb(Math.floor(limit / 1e4))}, so new changes do not reach it.`;
+}

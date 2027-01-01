@@ -15,6 +15,7 @@
   import Pagination from '#lib/components/ui/Pagination.svelte';
   import Badge from '#lib/components/ui/Badge.svelte';
   import Alert from '#lib/components/ui/Alert.svelte';
+  import ProxyTrustAlert from '#lib/components/ProxyTrustAlert.svelte';
   import ActionMenu from '#lib/components/ActionMenu.svelte';
 
   const PAGE_SIZE = 20;
@@ -118,6 +119,8 @@
     {/snippet}
   </PageHeader>
 
+  {#if $isAdmin}<ProxyTrustAlert />{/if}
+
   {#if error}
     <Alert tone="error" title="Projects unavailable" message={error}>
       {#snippet actions()}<Button size="sm" variant="secondary" onclick={() => load()}>Retry</Button>{/snippet}
@@ -200,7 +203,8 @@
 >
   {#if deleteTarget}
     <p class="confirm-text">Delete <strong>{deleteTarget.name}</strong> and everything in it?</p>
-    <p class="confirm-text">Its WAF agents, hosts, firewall and runtime policies, applications, credentials and audit log are removed permanently. Agents using its credentials stop reporting. This cannot be undone.</p>
+    <p class="confirm-text">Its agents, hosts, firewall and runtime policies, applications, credentials, incidents and audit log are removed. Its decisions and events are no longer shown and stay stored until data retention removes them.</p>
+    <p class="confirm-text">Running agents are disconnected but not uninstalled, and firewall rules already on a machine stay in its kernel. This cannot be undone.</p>
   {/if}
 </ConfirmModal>
 

@@ -45,12 +45,14 @@
   import InlineError from '#lib/components/ui/InlineError.svelte';
   import Alert from '#lib/components/ui/Alert.svelte';
   import Select from '#lib/components/ui/Select.svelte';
-  import { ruleRegexError } from './rules/regex-error';
+  import { hasUnknownName, ruleRegexError, spellingNote } from './rules/regex-error';
   import ConfirmModal from '#lib/components/ui/ConfirmModal.svelte';
   import { actionTone } from '#lib/tone.js';
   import { createDirtyTracker } from '#lib/dirty.svelte.js';
   import ConditionRow from './rules/ConditionRow.svelte';
   import TuningTab from './rules/TuningTab.svelte';
+  import DecisionReview from './rules/DecisionReview.svelte';
+  import type { TuningSource } from './rules/tuning-prefill';
   import SegmentedRadio from './rules/SegmentedRadio.svelte';
   import DryRunPanel from './rules/DryRunPanel.svelte';
   import ScriptTab from './rules/ScriptTab.svelte';
@@ -89,6 +91,8 @@
     scriptRules?: boolean | null;
     /** The application's WAF agent applies each_value: false = it is older, null = never connected, absent = unknown. */
     eachValueSupport?: boolean | null;
+    /** The decision a new tuning rule was started from. */
+    source?: TuningSource | null;
     onSave?: (rule: CreateCustomRuleBody) => Promise<boolean | void>;
     onClose?: () => void;
   }
@@ -102,6 +106,7 @@
     canEditScripts = true,
     scriptRules = null,
     eachValueSupport = undefined,
+    source = null,
     onSave = async () => {},
     onClose = () => {},
   }: Props = $props();
@@ -115,15 +120,12 @@
 // (waf_block / waf_allow / waf_log) replaces the engine verdict; a script that
 // returns nothing leaves it unchanged. The Guide tab explains when scripts run.
 //
-// Variables: path, method, query, ip, country, ua, body, score, action
-// ("allow" | "log" | "block"). Accessors: waf_header("name"), waf_query("name").
+// Variables: path, method, query, ip, country, ua, body, action
+// ("allow" | "log"). Accessors: waf_header("name"), waf_query("name").
 //
-// Example: block scanner user agents and high-score requests.
+// Example: block scanner user agents.
 ua_val = waf_header("user-agent")
 if (ua_val != null and contains(lower(ua_val), "sqlmap")) then:
-    waf_block()
-end
-if (score > 120.0) then:
     waf_block()
 end
 `;
@@ -199,6 +201,12 @@ end
     formConditions.some((c) => eachValueApplies(c, formAction)) ? eachValueSupportNote(eachValueSupport) : null
   );
 
+  // A refused save speaks of the rule as it was sent: an edit takes the message away.
+  $effect(() => {
+    JSON.stringify(snapshot());
+    untrack(() => (modalError = ''));
+  });
+
   // Dry-run keys: a stale test result is cleared when the rule changes.
   const guiResetKey = $derived(`${formConditionLogic}|${formAction}|${JSON.stringify(formConditions)}`);
   const tuningResetKey = $derived(JSON.stringify(tuningState));
@@ -249,6 +257,8 @@ end
     }
     untrack(() => {
       fillForm(rule, as);
+      // A decision without a field prefills engines only: what they skip is for the operator to choose.
+      if (source && tuningState.target === 'request') tuningState.target = '';
       tracker.reset();
     });
   });
@@ -385,11 +395,22 @@ end
   onclose={onClose}
 >
   <div class="cr-body">
+    {#if source && formMode === 'tuning'}
+      <DecisionReview {source} tuning={tuningState} />
+    {/if}
     {#if effectiveMode === 'clone'}
       <p class="cr-note" role="note">The copy starts disabled so it cannot change traffic until you turn it on.</p>
     {/if}
     {#if effectiveMode === 'edit' && ruleRegexError(editingRule)}
       <Alert tone="warning" compact title="Not applied by agents: fix the regex and save" message={ruleRegexError(editingRule)} />
+    {/if}
+    {#if effectiveMode === 'edit' && spellingNote(editingRule)}
+      <Alert
+        tone="warning"
+        compact
+        title={spellingNote(editingRule)}
+        message={`${hasUnknownName(editingRule) ? 'Check the fields, operators and transforms below.' : 'Saving corrects the spelling, so the rule works from then on.'}${formMode === 'gui' && formAction === 'allow' ? ' Requests that match it will skip the checks.' : ''}`}
+      />
     {/if}
 
     <div class="cr-meta">
@@ -472,7 +493,7 @@ end
       </section>
     {:else if formMode === 'tuning'}
       <section class="cr-work-plain">
-        <TuningTab bind:tuning={tuningState} />
+        <TuningTab bind:tuning={tuningState} quiet={source !== null} />
         <DryRunPanel canRun={tuningState.scopeConditions.length > 0} cannotRunHint="Add at least one condition first" runTest={runDryRun} resetKey={tuningResetKey} />
       </section>
     {:else}

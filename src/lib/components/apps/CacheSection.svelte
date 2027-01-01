@@ -345,6 +345,7 @@
         {/snippet}
       </Field>
     </div>
+    <p class="cs-note">{COOKIES_IN_CACHE}</p>
     <div onfocusout={() => touch('stale_if_error_s')}>
       <Field
         label="When your application is down, keep sending stored copies for"
@@ -434,7 +435,6 @@
             {/snippet}
           </Field>
         </div>
-        <p class="cs-note">{COOKIES_IN_CACHE}</p>
       </div>
     </details>
   </fieldset>

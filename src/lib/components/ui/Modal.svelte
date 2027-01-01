@@ -345,8 +345,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 32px;
-    height: 32px;
+    width: max(32px, var(--tap-min));
+    height: max(32px, var(--tap-min));
     background: transparent;
     border: none;
     color: var(--text-muted);

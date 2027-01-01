@@ -93,8 +93,8 @@ describe('killBlockingView', () => {
       expect(owner({ ...host, lsm_state: 'failed', kill_blocking })).toEqual({
         checked: true,
         locked: false,
-        line: 'On, but not working: the kernel part did not load. Kill policies only kill.',
-        help: 'The agent log has the reason: `journalctl -u wafio-host-agent`. To try again, turn this off and on.',
+        line: 'On, but not working: the kernel did not take the blocking, or not its newest policies. Kill policies may only kill.',
+        help: 'The agent log has the reason: `journalctl -u wafio-host-agent`. If this stays, turn this off and on.',
       });
       expect(owner({ ...host, lsm_state: 'missing_object', kill_blocking })).toEqual({
         checked: true,
@@ -103,7 +103,7 @@ describe('killBlockingView', () => {
         help: 'Install the host agent again from its bundle, which holds this file.',
       });
     }
-    expect(member({ ...host, lsm_state: 'failed' }).help).toEndWith('To try again, a project owner turns this off and on.');
+    expect(member({ ...host, lsm_state: 'failed' }).help).toEndWith('If this stays, a project owner turns this off and on.');
   });
 
   test.each([
@@ -254,6 +254,15 @@ describe('killBlocking', () => {
   test('a Kill policy the host compiled blocks, then kills', () => {
     expect(killBlocking(kill, blocking)).toEqual(standardText);
     expect(killBlocking({ ...kill, enforcement_coverage: 'standard' }, blocking)).toEqual(standardText);
+  });
+  test('a Kill policy that opens files and names one also refuses to start it', () => {
+    const note = 'It also refuses to start a program whose file the policy names.';
+    for (const event_types of [['openat'], []]) {
+      expect(killBlocking({ ...kill, event_types, match_filename: '/tmp/' }, blocking)?.help).toBe(`${standardText.help} ${note}`);
+    }
+    expect(killBlocking({ ...kill, event_types: ['connect'], match_filename: '/tmp/' }, blocking)).toEqual(standardText);
+    expect(killBlocking({ ...kill, event_types: ['openat'] }, blocking)).toEqual(standardText);
+    expect(killBlocking({ ...kill, id: 8, event_types: ['openat'], match_filename: '/tmp/' }, blocking)?.help).not.toContain(note);
   });
   test('with full coverage links and long paths are blocked, the other added calls are killed after they run', () => {
     const full = { ...kill, enforcement_coverage: 'full' as const };

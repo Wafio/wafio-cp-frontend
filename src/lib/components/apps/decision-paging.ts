@@ -165,6 +165,9 @@ export function formatDecisionTotal(total: number, capped: boolean): string {
   return capped ? `${formatNumber(total)}+` : formatNumber(total);
 }
 
+export const REQUEST_ID_HINT = 'A request ID is 10 letters and digits.';
+export const isRequestID = (id: string): boolean => /^[A-Za-z0-9]{10}$/.test(id);
+
 /** Message for a 400 of the feed; other errors keep the server text. */
 export function decisionsErrorMessage(err: ApiError | undefined): string {
   switch (err?.code) {
@@ -180,6 +183,10 @@ export function decisionsErrorMessage(err: ApiError | undefined): string {
       return 'Unknown source filter.';
     case 'WAF_DECISIONS_BAD_METHOD':
       return 'Unknown HTTP method filter.';
+    case 'WAF_DECISIONS_BAD_REQUEST_ID':
+      return REQUEST_ID_HINT;
+    case 'WAF_DECISIONS_BAD_BOT':
+      return 'Unknown bot protection filter.';
     default:
       return err?.error || 'Could not load decisions.';
   }

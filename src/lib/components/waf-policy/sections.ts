@@ -18,6 +18,7 @@ export const POLICY_SECTIONS: readonly PolicySectionMeta[] = [
   { id: 'access', title: 'Access control' },
   { id: 'rate-limits', title: 'Rate limits' },
   { id: 'bots', title: 'Bot protection' },
+  { id: 'good-bots', title: 'Good bots' },
   { id: 'ip-reputation', title: 'IP reputation' },
   { id: 'challenge', title: 'Bot challenge' },
   { id: 'uploads', title: 'Uploads and body size' },

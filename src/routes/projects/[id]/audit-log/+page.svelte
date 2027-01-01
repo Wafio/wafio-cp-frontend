@@ -150,6 +150,7 @@
         {columns}
         rowKey={(e) => e.id}
         caption="Audit events"
+        stack
         manualSort
         density="compact"
         {loading}

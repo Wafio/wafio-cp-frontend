@@ -73,6 +73,9 @@ export interface LockoutCheck {
   fix?: CheckFix;
 }
 
+/** Lowest packet limit the control plane stores (minMaxPayloadBytes): a full Ethernet packet still fits. */
+export const MIN_PACKET_LIMIT = 1500;
+
 export interface LockoutContext {
   portRules?: readonly EBPFPortPolicy[] | null;
   allowlist?: readonly EBPFAllowlistEntry[] | null;
@@ -87,6 +90,10 @@ export interface LockoutContext {
   controlPlaneSupported?: boolean;
   /** Rule counts for the impact summary. */
   counts?: { blocklist?: number; egress?: number; geo?: number; ports?: number };
+  /** The limits and detections of the configuration that drop by themselves (droppingLimits). */
+  limits?: readonly string[];
+  /** max_payload_bytes of the configuration that would apply. */
+  maxPayload?: number;
   /** Host agent liveness; undefined when unknown. */
   agentOnline?: boolean | null;
   /** Packets monitor-only mode would have dropped since the agent started. */
@@ -231,6 +238,7 @@ function impactSummary(ctx: LockoutContext): string {
     counts.geo !== undefined ? `geo-blocking (${plural(counts.geo, 'country', 'countries')})` : 'geo-blocking',
     counts.egress !== undefined ? `egress blocklist (${plural(counts.egress, 'entry', 'entries')})` : 'egress blocklist',
     counts.ports !== undefined ? `port rules (${plural(counts.ports, 'rule')})` : 'port rules',
+    ...(ctx.limits ?? []),
   ];
   return parts.join(', ');
 }
@@ -432,6 +440,10 @@ export function lockoutChecks(previous: FirewallState, next: FirewallState, ctx:
   }
 
   if (has('enforce')) checks.push(...enforceChecks(ctx));
+  const payload = ctx.maxPayload ?? 0;
+  if (enforcing(next) && !enforcing(previous) && payload > 0 && payload < MIN_PACKET_LIMIT) {
+    checks.push({ id: 'payload', status: 'fail', title: 'New SSH logins would fail', detail: `Maximum payload is ${payload} bytes. Set it to 0 (no limit) or to 1,500 or more first.`, fix: 'settings' });
+  }
 
   if (has('disable') || has('leave-enforce')) {
     checks.push({

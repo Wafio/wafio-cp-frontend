@@ -34,10 +34,14 @@
     FCGI_KEEP_CONN_HINT,
     KEEP_UPLOADS_HINT,
     PROXY_DEFAULTS,
+    TIMEOUT_UNLIMITED,
     PROXY_LIMITS,
     bodySpoolLine,
     cloneRouteForm,
     cloudflareHint,
+    crawlerAddressesLine,
+    FINGERPRINT_ANY_PEER_ADVICE,
+    fingerprintHeadersLine,
     hasProxyErrors,
     listenLabel,
     proxyErrorField,
@@ -64,6 +68,8 @@
     prefixLine = null,
     prefixLocked = false,
     bodySpool = undefined,
+    fingerprintHeaders = undefined,
+    crawlerAddresses = undefined,
     dirty = $bindable(false),
     onsubmit,
     oncancel = undefined,
@@ -91,6 +97,10 @@
     prefixLocked?: boolean;
     /** The assigned agent obeys proxy_config.body_spool: false = it is older, null = never connected, absent = unknown. */
     bodySpool?: boolean | null;
+    /** The same for proxy_config.fingerprint_headers_any_peer. */
+    fingerprintHeaders?: boolean | null;
+    /** The same for proxy_config.verify_crawler_addresses. */
+    crawlerAddresses?: boolean | null;
     dirty?: boolean;
     /** Saves the form; resolves to an error message, or nothing on success. */
     onsubmit: (form: RouteForm) => Promise<string | null | void>;
@@ -360,12 +370,12 @@
     <details class="advanced" bind:open={advancedOpen}>
       <summary>
         Proxy settings
-        <span class="advanced-summary">Timeouts, size limits, large uploads, Host header, path prefix, forwarded headers, header rules, path encoding</span>
+        <span class="advanced-summary">Timeouts, size limits, large uploads, Host header, path prefix, forwarded headers, JA4 and JA3 headers, search engine address check, header rules, path encoding</span>
       </summary>
       <div class="advanced-body">
         <section class="advanced-group" aria-labelledby={`${uid}-timeouts`}>
           <h4 id={`${uid}-timeouts`}>Timeouts</h4>
-          <p class="group-hint">Empty uses the agent default. Unlimited removes the deadline.</p>
+          <p class="group-hint">Empty uses the agent default. Unlimited removes the deadline. A WebSocket connection has its own connect timeout, 5 seconds.</p>
           <div class="route-grid">
             <Field label="Upstream timeout" id={fid('proxy.upstreamMs')} error={shown['proxy.upstreamMs']} hint="Whole upstream exchange (HTTP and FastCGI).">
               {#snippet children(c)}
@@ -379,8 +389,8 @@
                 />
               {/snippet}
             </Field>
-            <Field label="Connect timeout" id={fid('proxy.connectMs')} error={shown['proxy.connectMs']} hint="Establishing the upstream connection.">
-              {#snippet children(c)}<DurationInput control={c} label="Connect timeout" bind:value={form.proxy.connectMs} allowUnlimited />{/snippet}
+            <Field label="Connect timeout" id={fid('proxy.connectMs')} error={shown['proxy.connectMs']} hint="Establishing the upstream connection. Default 3 seconds, FastCGI 5 seconds. The agent tries twice, so a visitor can wait twice as long.">
+              {#snippet children(c)}<DurationInput control={c} label="Connect timeout" bind:value={form.proxy.connectMs} allowUnlimited={form.proxy.connectMs === TIMEOUT_UNLIMITED} unlimitedWarning="There is no unlimited connect timeout: the default holds. Enter a time." />{/snippet}
             </Field>
             <Field label="Read timeout" id={fid('proxy.readMs')} error={shown['proxy.readMs']} hint="Reading the client request.">
               {#snippet children(c)}<DurationInput control={c} label="Read timeout" bind:value={form.proxy.readMs} defaultMs={PROXY_DEFAULTS.readMs} allowUnlimited />{/snippet}
@@ -394,10 +404,10 @@
         <section class="advanced-group" aria-labelledby={`${uid}-limits`}>
           <h4 id={`${uid}-limits`}>Limits and connection pool</h4>
           <div class="route-grid">
-            <Field label="Max body size" id={fid('proxy.maxBodyBytes')} error={shown['proxy.maxBodyBytes']} hint="Larger request bodies are rejected. 1 KiB – 1 GiB.">
+            <Field label="Max body size" id={fid('proxy.maxBodyBytes')} error={shown['proxy.maxBodyBytes']} hint="Larger request bodies are rejected. 1 KiB – 1 GiB. The WAF policy has a request body limit too, 5 MiB for a new project: the smaller one wins.">
               {#snippet children(c)}<ByteSizeInput control={c} bind:value={form.proxy.maxBodyBytes} />{/snippet}
             </Field>
-            <Field label="Max upstream connections" id={fid('proxy.maxConns')} error={shown['proxy.maxConns']} hint={`1 – ${PROXY_LIMITS.connsMax}. Default ${PROXY_DEFAULTS.maxConns}.`}>
+            <Field label="Max upstream connections" id={fid('proxy.maxConns')} error={shown['proxy.maxConns']} hint={`1 – ${PROXY_LIMITS.connsMax}. Default ${PROXY_DEFAULTS.maxConns}. WebSocket connections are not counted: the application's WAF policy has a limit for them.`}>
               {#snippet children(c)}
                 <input
                   {...c}
@@ -415,11 +425,8 @@
             <Field label="Idle connection timeout" id={fid('proxy.idleConnMs')} error={shown['proxy.idleConnMs']} hint="Idle upstream connections are closed after this.">
               {#snippet children(c)}<DurationInput control={c} label="Idle connection timeout" bind:value={form.proxy.idleConnMs} defaultMs={PROXY_DEFAULTS.idleConnMs} />{/snippet}
             </Field>
-            <Field label="Read buffer" id={fid('proxy.readBuf')} error={shown['proxy.readBuf']} hint="1 KiB – 1 MiB. Default 16 KiB.">
+            <Field label="Largest request header" id={fid('proxy.readBuf')} error={shown['proxy.readBuf']} hint="The request line, all headers and cookies together. 16 KiB – 1 MiB; a smaller number counts as 16 KiB.">
               {#snippet children(c)}<ByteSizeInput control={c} bind:value={form.proxy.readBuf} placeholder="16 KiB" />{/snippet}
-            </Field>
-            <Field label="Write buffer" id={fid('proxy.writeBuf')} error={shown['proxy.writeBuf']} hint="1 KiB – 1 MiB. Default 16 KiB.">
-              {#snippet children(c)}<ByteSizeInput control={c} bind:value={form.proxy.writeBuf} placeholder="16 KiB" />{/snippet}
             </Field>
             <div class="span-full">
               <Switch bind:checked={form.proxy.keepUploadsInMemory} label="Keep large uploads in memory" hint={KEEP_UPLOADS_HINT} />
@@ -431,7 +438,7 @@
         <section class="advanced-group" aria-labelledby={`${uid}-headers`}>
           <h4 id={`${uid}-headers`}>Headers</h4>
           <div class="route-grid">
-            <Field label="Host header sent upstream">
+            <Field label="Host header sent upstream" hint="For HTTP backends. A FastCGI backend always gets the visitor's Host.">
               {#snippet children(c)}
                 <Select {...c} options={HOST_MODES} bind:value={form.proxy.hostMode} />
               {/snippet}
@@ -455,7 +462,7 @@
               <PartStatus line={prefixLine} />
             </div>
             <div class="span-full">
-              <Switch bind:checked={form.proxy.trustForwarded} label="Trust X-Forwarded-For and X-Real-IP" hint="Turn on only when a load balancer or proxy sits in front of the agent. Off, the client IP comes from the TCP connection, so a client cannot spoof its address for IP rules, bans and rate limits." />
+              <Switch bind:checked={form.proxy.trustForwarded} label="Trust X-Forwarded-For and X-Real-IP" hint="Turn on only when a load balancer or proxy sits in front of the agent. Off, the client IP comes from the TCP connection, so a client cannot spoof its address for IP rules, bans and rate limits. Off behind a proxy or CDN, all visitors count as that one address, and limits and blocks hold them all together. When both headers arrive, X-Forwarded-For counts. A proxy that sets only X-Real-IP passes on the client's own X-Forwarded-For, so it has to set or clear both." />
             </div>
             <div class="span-full">
               <Field
@@ -484,6 +491,26 @@
                 <p class="route-note">{cloudflareHint()}</p>
               </div>
             </div>
+            <div class="span-full">
+              <Switch
+                bind:checked={form.proxy.fingerprintAnyPeer}
+                label="Read JA4 and JA3 headers from any client"
+                hint="TLS fingerprint headers: CF-JA4-Hash, CF-JA4, X-JA4, X-JA4-Fingerprint, JA4, CF-JA3-Hash, X-JA3, X-JA3-Fingerprint and JA3. On, they count whoever sends them. Off, only from your trusted proxies, with Trust X-Forwarded-For on. A proxy in front has to set or clear every one of them: when they disagree, a block list takes any of them and an allow list needs them all. HTTPS the agent serves takes the fingerprint of its own handshake."
+              />
+              <!-- With the switch on an older agent does the same, so there is only the advice. -->
+              <PartStatus line={form.proxy.fingerprintAnyPeer ? FINGERPRINT_ANY_PEER_ADVICE : fingerprintHeadersLine(fingerprintHeaders)} />
+            </div>
+            <div class="span-full">
+              <Switch
+                bind:checked={form.proxy.verifyCrawlers}
+                label="Check the address of search engines"
+                hint="Googlebot and Bingbot on the challenge allowlist skip the bot challenge only from their published addresses. Each host name is checked on its own, once the application has had that crawler from one of those addresses with that host name in the last 7 days. Until then it passes by name on that host name. Behind a CDN or another proxy, turn on Trust X-Forwarded-For and X-Real-IP and list the proxy, so that the check sees the visitor's address. A proxy that is not listed has to pass on the visitor's Host, or the host names cannot be told apart and the check can start for everything it forwards. List a new proxy or CDN before you move the application behind it."
+              />
+              <!-- With the switch off an older agent does the same, so there is nothing to say. -->
+              {#if form.proxy.verifyCrawlers}
+                <PartStatus line={crawlerAddressesLine(crawlerAddresses)} />
+              {/if}
+            </div>
             <div class="span-full" data-field="proxy.reqHeaders" id={fid('proxy.reqHeaders')}>
               <HeaderRulesEditor bind:rules={form.proxy.reqHeaders} legend="Request headers" hint="Changes applied to requests before they reach the upstream." error={shown['proxy.reqHeaders']} hiddenValues={hiddenHeaderValues} />
             </div>
@@ -491,6 +518,11 @@
               <HeaderRulesEditor bind:rules={form.proxy.respHeaders} legend="Response headers" hint="Changes applied to responses before they reach the client." error={shown['proxy.respHeaders']} hiddenValues={hiddenHeaderValues} />
             </div>
           </div>
+        </section>
+
+        <section class="advanced-group" aria-labelledby={`${uid}-blockpage`}>
+          <h4 id={`${uid}-blockpage`}>Block page</h4>
+          <Switch bind:checked={form.proxy.showBlockDetails} label="Show detection details" hint="Score, category, method, match detail and CWE of a blocked request. Off, they are left out. The HTML page still says Potential Threat Detected and that suspicious patterns were found, and names WAFio. JSON and XML answers say only that the request was blocked. A WAF agent older than 2.4.0 always shows the details." />
         </section>
 
         <section class="advanced-group" aria-labelledby={`${uid}-paths`}>
@@ -523,7 +555,7 @@
   onconfirm={() => void save()}
   onclose={() => (confirmLowerOpen = false)}
 >
-  <p class="confirm-text">In Monitor mode every request is forwarded to the application. Attacks are logged but not blocked until you switch back to Block.</p>
+  <p class="confirm-text">In Monitor mode attacks are only logged and reach the application until you switch back to Block. They do not count toward automatic blocks of an address either. The body size limit, the WebSocket limits and the browser check (unless the policy only records it) still hold.</p>
 </ConfirmModal>
 
 <ConfirmModal

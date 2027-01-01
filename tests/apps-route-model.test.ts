@@ -12,10 +12,13 @@ import {
   agentRouteBodyFrom,
   appCreateBodyFrom,
   bodySpoolLine,
+  crawlerAddressesLine,
+  fingerprintHeadersLine,
   appUpdateBodyFrom,
   checkPathUpstreamUrl,
   checkStripPathPrefix,
   cloneRouteForm,
+  defaultProxyForm,
   emptyPathUpstream,
   emptyRouteForm,
   hasProxyErrors,
@@ -608,5 +611,85 @@ describe('Keep large uploads in memory', () => {
     expect(bodySpoolLine(null)?.text).toContain('has not reported yet');
     expect(bodySpoolLine(true)).toBeNull();
     expect(bodySpoolLine(undefined)).toBeNull();
+  });
+});
+
+describe('Read JA4 and JA3 headers from any client', () => {
+  const sent = (stored: object) => {
+    const form = emptyRouteForm();
+    form.proxy = proxyFormFrom(stored);
+    return proxyConfigFrom(form.proxy).fingerprint_headers_any_peer;
+  };
+
+  test('a stored application without the key has it on, and keeps it', () => {
+    for (const stored of [{}, { fingerprint_headers_any_peer: null }, { fingerprint_headers_any_peer: true }]) expect(sent(stored)).toBe(true);
+    expect(sent({ fingerprint_headers_any_peer: false })).toBe(false);
+  });
+
+  test('a new application sends it off, and turning it on gets the follow-up save', () => {
+    expect(proxyConfigFrom(emptyRouteForm().proxy).fingerprint_headers_any_peer).toBe(false);
+    const form = emptyRouteForm();
+    form.listenPort = null;
+    expect(needsAppUpdateAfterCreate(form)).toBe(false);
+    form.proxy.fingerprintAnyPeer = true;
+    expect(needsAppUpdateAfterCreate(form)).toBe(true);
+    expect(agentRouteBodyFrom(form).proxy_config.fingerprint_headers_any_peer).toBe(true);
+  });
+
+  test('the line about the agent: older, never connected, and nothing when it obeys or is not known', () => {
+    expect(fingerprintHeadersLine(false)).toMatchObject({ tone: 'warning' });
+    expect(fingerprintHeadersLine(false)?.text).toContain('until it is upgraded');
+    expect(fingerprintHeadersLine(null)?.text).toContain('has not reported yet');
+    expect(fingerprintHeadersLine(true)).toBeNull();
+    expect(fingerprintHeadersLine(undefined)).toBeNull();
+  });
+});
+
+describe('Check the address of search engines', () => {
+  const sent = (stored: object) => {
+    const form = emptyRouteForm();
+    form.proxy = proxyFormFrom(stored);
+    return proxyConfigFrom(form.proxy).verify_crawler_addresses;
+  };
+
+  test('a stored application without the key has it off, and keeps it', () => {
+    for (const stored of [{}, { verify_crawler_addresses: null }, { verify_crawler_addresses: false }]) expect(sent(stored)).toBe(false);
+    expect(sent({ verify_crawler_addresses: true })).toBe(true);
+  });
+
+  test('a new application sends it on, and turning it off gets the follow-up save', () => {
+    expect(proxyConfigFrom(emptyRouteForm().proxy).verify_crawler_addresses).toBe(true);
+    const form = emptyRouteForm();
+    form.listenPort = null;
+    expect(needsAppUpdateAfterCreate(form)).toBe(false);
+    form.proxy.verifyCrawlers = false;
+    expect(needsAppUpdateAfterCreate(form)).toBe(true);
+    expect(agentRouteBodyFrom(form).proxy_config.verify_crawler_addresses).toBe(false);
+  });
+
+  test('the line about the agent: older, never connected, and nothing when it obeys or is not known', () => {
+    expect(crawlerAddressesLine(false)).toMatchObject({ tone: 'warning' });
+    expect(crawlerAddressesLine(false)?.text).toContain('until it is upgraded');
+    expect(crawlerAddressesLine(null)?.text).toContain('has not reported yet');
+    expect(crawlerAddressesLine(true)).toBeNull();
+    expect(crawlerAddressesLine(undefined)).toBeNull();
+  });
+});
+
+describe('block page details', () => {
+  test('an application without the key shows them and keeps showing them', () => {
+    expect(proxyFormFrom({}).showBlockDetails).toBe(true);
+    expect(proxyConfigFrom(proxyFormFrom({})).block_details).toBe(true);
+  });
+
+  test('a new application starts without them, and the choice is sent', () => {
+    expect(defaultProxyForm().showBlockDetails).toBe(false);
+    expect(proxyConfigFrom(proxyFormFrom({ block_details: false })).block_details).toBe(false);
+  });
+
+  test('turning them on for a new application needs the follow-up write', () => {
+    const form = emptyRouteForm();
+    form.proxy.showBlockDetails = true;
+    expect(needsAppUpdateAfterCreate(form)).toBe(true);
   });
 });

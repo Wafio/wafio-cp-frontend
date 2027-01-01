@@ -35,6 +35,20 @@ function incident(id: string, agentId: string, technique: string, comm: string, 
 describe('groupAttention', () => {
   const agents = [agent('h1a', 'host', 'H1'), agent('h2a', 'host', 'H2'), agent('w1', 'waf', null)];
 
+  test('an incident item carries its program path', () => {
+    const incidents = [
+      incident('i1', 'h1a', 'T1071', 'sshd', { exe_path: '/usr/sbin/sshd', exe_on_host: true }),
+      incident('i2', 'h1a', 'T1071', 'cron', { exe_path: '/usr/sbin/cron' }),
+      incident('i3', 'h1a', 'T1071', 'old'),
+    ];
+    const [group] = groupAttention({ evidence: { actions: [], agents }, incidents, projectRoot: ROOT, hostNames: { H1: 'web-01' } });
+    expect(Object.fromEntries(group!.items.map((i) => [i.id, i.program]))).toEqual({
+      i1: { path: '/usr/sbin/sshd', onHost: true },
+      i2: { path: '/usr/sbin/cron', onHost: false },
+      i3: { path: '', onHost: false },
+    });
+  });
+
   test('incidents group by host × rule, with counts, processes and events', () => {
     const incidents = [
       incident('i1', 'h1a', 'T1071', 'sshd', { event_count: 9201 }),
@@ -45,17 +59,67 @@ describe('groupAttention', () => {
     ];
     const groups = groupAttention({ evidence: { actions: [], agents }, incidents, projectRoot: ROOT, hostNames: { H1: 'web-01', H2: 'db-01' } });
     expect(groups.map((g) => g.title)).toEqual([
-      'T1071 Command and Control on web-01',
-      'T1071 Command and Control on db-01',
-      'T1059 Command and Control on web-01',
+      'Programs tried to open network connections or raw sockets on web-01',
+      'A program tried to open network connections or raw sockets on db-01',
+      'A program tried to run commands on web-01',
     ]);
     const big = groups[0];
     expect(big.count).toBe(3);
-    expect(big.summary).toBe('3 open incidents · sshd, cron, health-check · 9,213 events');
+    expect(big.summary).toBe('sshd and 2 more · 9,213 events');
+    expect(big.mitre).toBe('MITRE T1071 Command and Control');
     expect(big.action.label).toBe('Review 3 incidents');
     expect(big.action.href).toBe(`${ROOT}/host/trace?host=H1&tab=triage&technique=T1071`);
     // a single incident opens the incident itself
     expect(groups[1].action).toEqual({ label: 'Open incident', href: `${ROOT}/host/trace?host=H2&tab=triage&incident=i4` });
+  });
+
+  const titled = (incidents: HostIncident[]) => groupAttention({ evidence: { actions: [], agents }, incidents, projectRoot: ROOT, hostNames: { H1: 'web-01' } })[0];
+
+  test('many programs under one technique: one of them is named, the rest counted', () => {
+    const group = titled(Array.from({ length: 41 }, (_, i) => incident(`i${i}`, 'h1a', 'T1083', i === 0 ? 'YDService' : `tool-${i}`, { tactic: 'Discovery', event_count: i === 0 ? 158_699 : 1 })));
+    expect(group.title).toBe('Programs tried to open sensitive files on web-01');
+    expect(group.summary).toBe('YDService and 40 more · 158,739 events');
+    expect(group.mitre).toBe('MITRE T1083 Discovery');
+  });
+
+  test('services behaving unlike themselves are one group a host, named by the service', () => {
+    const service = (id: string, comm: string, technique: string) =>
+      incident(id, 'h1a', technique, comm, { behaviour: 'one', severity_name: 'high', severity: 3, sample_description: `${comm} tried to start curl.`, exe_path: 'curl', event_count: 1 });
+    const alone = titled([service('i1', 'php8.3-fpm.service', 'T1059')]);
+    expect(alone.key).toBe('incident:H1:behaviour');
+    expect(alone.title).toBe('php8.3-fpm.service behaved unlike itself on web-01');
+    expect(alone.summary).toBe('php8.3-fpm.service tried to start curl.');
+    expect(alone.mitre).toBeUndefined();
+    expect(alone.items[0].program).toBeUndefined();
+    expect(titled([service('i1', 'cron.service', 'T1059'), service('i2', 'cron.service', 'T1543')]).title).toBe('cron.service behaved unlike itself on web-01');
+
+    const incidents = [service('i1', 'nginx.service', 'T1059'), service('i2', 'cron.service', 'T1543'), service('i3', 'mysql.service', 'T1571'), incident('p', 'h1a', 'T1059', 'bash')];
+    const groups = groupAttention({ evidence: { actions: [], agents }, incidents, projectRoot: ROOT, hostNames: { H1: 'web-01' } });
+    // A program under the same technique stays its own row.
+    expect(groups.map((g) => g.title).sort()).toEqual(['3 services behaved unlike themselves on web-01', 'A program tried to run commands on web-01']);
+    const three = groups.find((g) => g.count === 3)!;
+    expect(three.summary).toBe('nginx.service and 2 more · 3 events');
+    expect(three.action).toEqual({ label: 'Review 3 incidents', href: `${ROOT}/host/trace?host=H1&tab=triage` });
+  });
+
+  test('a correlation chain is not an unknown program', () => {
+    const chain = incident('i1', 'h1a', 'T1059', 'sh', { sample_description: 'execve /bin/sh [correlation:Web_Shell_Execution_Chain]' });
+    expect(titled([chain]).title).toBe('A correlation chain matched on web-01');
+    expect(titled([chain, incident('i2', 'h1a', 'T1059', 'bash')]).title).toBe('Programs tried to run commands on web-01, including a correlation chain');
+  });
+
+  test('lost events are not a program', () => {
+    const group = titled([incident('i1', 'h1a', 'T1562.006', '', { tactic: 'Defense Evasion', event_count: 2 })]);
+    expect(group.title).toBe('Some runtime events on web-01 were not recorded');
+    expect(group.summary).toBe('1 open incident · 2 reports');
+    expect(group.items[0].label).toBe('host agent report');
+  });
+
+  test('an incident without a technique, or with one added later, claims no behaviour', () => {
+    const plain = titled([incident('i1', 'h1a', '', 'curl', { tactic: '' })]);
+    expect(plain.title).toBe('A program did something that needs review on web-01');
+    expect(plain.mitre).toBe('No MITRE technique');
+    expect(titled([incident('i1', 'h1a', 'T9999', 'curl')]).title).toBe(plain.title);
   });
 
   test('without incident details, incidents group by host from the evidence', () => {

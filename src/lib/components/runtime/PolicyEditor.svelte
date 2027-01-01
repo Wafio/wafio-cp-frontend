@@ -29,6 +29,7 @@
     COVERAGE_CHOICES,
     FULL_COVERAGE_KILL_NOTE,
     MIN_SEVERITY_CHOICES,
+    NAMED_PROGRAM_NOTE,
     POLICY_ACTIONS,
     defaultPolicyDraft,
     draftFromPolicy,
@@ -39,7 +40,9 @@
     policySaveBody,
     policySaveTier,
     previewMatches,
+    refusesNamedProgram,
     showsCoverage,
+    sudoWarning,
     validatePolicyDraft,
     type DraftValidation,
     type PolicyDraft,
@@ -114,6 +117,7 @@
   const tier = $derived(policySaveTier(draft));
   const broadKill = $derived(needsKillAcknowledgement(draft));
   const downgrade = $derived(kernelWillDowngrade(draft));
+  const sudoNote = $derived(sudoWarning(draft));
   const legacyAction = $derived(!isPolicyAction(draft.action));
   const egressHref = $derived(`${base}/projects/${projectId}/host/firewall?${new URLSearchParams({ host: scope.hostId, tab: 'rules', type: 'egress' })}`);
   const preview = $derived(sample ? previewMatches(draft, sample) : null);
@@ -143,11 +147,13 @@
     if (!draft.mitre_technique_id || mitreAuto) {
       const suggestion = mitreFromEventTypes(next);
       if (suggestion) {
+        if (draft.mitre_technique_id !== suggestion.technique_id) draft.mitre_technique_name = '';
         draft.mitre_technique_id = suggestion.technique_id;
         draft.mitre_tactic = suggestion.tactic;
         mitreAuto = true;
       } else if (mitreAuto) {
         draft.mitre_technique_id = '';
+        draft.mitre_technique_name = '';
         draft.mitre_tactic = '';
         mitreAuto = false;
       }
@@ -249,13 +255,15 @@
         </label>
       {/each}
     </fieldset>
-    {#if draft.action === 'kill' && blockingOff}<span class="hint">{blockingOff}</span>{/if}
+    {#if draft.action === 'kill' && blockingOff}<span class="hint">{blockingOff}</span>
+    {:else if draft.action === 'kill' && refusesNamedProgram(draft)}<span class="hint">With Kill blocking on: {NAMED_PROGRAM_NOTE}</span>{/if}
     <span class="hint">To block outbound traffic to an address, use <a href={egressHref}>Firewall, Access rules, Egress blocklist</a>.</span>
     {#if legacyAction}
       <Alert tone="warning" title={`The ${draft.action} action is no longer available`}>Choose one of the actions above before saving this policy.</Alert>
     {/if}
     {#if tier === 'typed'}
       <Alert tone="warning" title="This policy kills processes">
+        {#if sudoNote}<p><strong>{sudoNote}</strong></p>{/if}
         {#if broadKill}It has no narrowing process, file, UID, port or IP match (UID 0, “/”, system directories such as /usr/ or /tmp/ and terms shorter than 3 characters do not narrow), so it applies to every process that emits its events. Exempt are only PID 1, the agent and verified host daemons: sshd, sshd-session, sshd-auth, systemd, systemd-journald, containerd, dockerd, kubelet and names added on the host agent, running as root from the host’s own binary.{/if}
         {#if draft.kernel_enforce}In the kernel a daemon is exempt once the agent has listed it (at start, then every 5 seconds); a child it forks stays exempt until it runs another program.{/if}
         Saving asks you to type the policy name. Run it in Simulate first and check Explore → Enforcement actions.
@@ -271,11 +279,12 @@
             <Select class="combo-mode" aria-label="Process name match" options={COMM_MATCH_MODES} bind:value={draft.match_comm_mode} />
             <input class="input" id="{uid}-comm" bind:value={draft.match_comm} />
           </div>
-          <span class="hint">{commModeHelp} For execve also the program's file name.</span>
+          <span class="hint">{commModeHelp} For execve also the program's file name. A program can change its own name; leave this empty to cover every program.</span>
         </div>
         <label class="field">
           <span class="label">File path contains</span>
           <input class="input" bind:value={draft.match_filename} />
+          <span class="hint">The path as the program names it. With full coverage an open also matches by the file it reaches through a link; chmod, rename and delete do not.</span>
         </label>
         <label class="field">
           <span class="label">User ID</span>
@@ -297,7 +306,7 @@
         <label class="field">
           <span class="label">Destination ports</span>
           <input class="input" bind:value={draft.match_dest_port} aria-invalid={errors.match_dest_port ? 'true' : undefined} />
-          <span class="hint">connect, bind and listen events only.</span>
+          <span class="hint">connect, bind and sendto events only.</span>
           {#if errors.match_dest_port}<span class="error">{errors.match_dest_port}</span>{/if}
         </label>
         <label class="field">
@@ -340,6 +349,9 @@
       {#if status?.enforcement_coverage_supported === false}
         <Alert tone="info" compact message="The connected agent does not apply full coverage yet: it applies standard coverage until it is updated." />
       {/if}
+      {#if draft.enforcement_coverage === 'standard'}
+        <Alert tone="warning" compact message="Standard coverage does not match the same action done another way. Full coverage does, and can add alerts and kills." />
+      {/if}
       {#if expectsNormalWorkAlerts(draft)}
         <Alert tone="info" title="Expect alerts from PHP, Java and .NET" message="With full coverage an mprotect policy also records writable and executable mmap calls, and a dup3 policy also records dup2 of a socket onto standard input. PHP, Java and .NET do this in normal work. These entries are alerts only: a Kill policy does not kill for them." />
       {/if}
@@ -348,7 +360,7 @@
     <div class="row">
       <label class="field grow">
         <span class="label">ATT&amp;CK technique {#if mitreAuto}<span class="hint">(suggested from the event types; edit to override)</span>{/if}</span>
-        <input class="input" bind:value={draft.mitre_technique_id} oninput={() => (mitreAuto = false)} />
+        <input class="input" bind:value={draft.mitre_technique_id} oninput={() => { mitreAuto = false; draft.mitre_technique_name = ''; }} />
       </label>
       <label class="field grow">
         <span class="label">ATT&amp;CK tactic</span>
@@ -377,7 +389,7 @@
           Would have matched <strong>{formatNumber(preview.matched)}</strong> of the newest {formatNumber(preview.sampled)} stored events ({sampleRange === 'all' ? 'all time' : timeRangeLabel(sampleRange).toLowerCase()}).
           {#if preview.processes.length}Top processes: {preview.processes.map((p) => `${p.comm} (${formatNumber(p.count)})`).join(', ')}.{/if}
         </p>
-        <p class="hint">Stored events only: suppressed events and capture loss are not included. The agent evaluates live events the same way.{coverageShown && draft.enforcement_coverage === 'full' ? ' Full coverage also matches other calls, which this preview does not count.' : ''}</p>
+        <p class="hint">Stored events only. File and network events below medium severity are not stored, so a policy on connect or open can match far more than this. Suppressed events and capture loss are not included either.{coverageShown && draft.enforcement_coverage === 'full' ? ' Full coverage also matches other calls, which this preview does not count.' : ''}</p>
       {:else}
         <p class="hint">Replays this policy against up to 1,000 stored events of the page time range, without saving.</p>
       {/if}
@@ -416,13 +428,15 @@
     {#if draft.action === 'kill'}
       <p>The agent sends SIGKILL to every process that matches, on {scope.agent?.hostname || 'this host'}. Misconfiguration can stop legitimate services.</p>
     {/if}
+    {#if sudoNote}<p><strong>{sudoNote}</strong></p>{/if}
     {#if broadKill}<p>It has no narrowing match: every process that emits its events is killed, except PID 1, the agent and verified host daemons (sshd, systemd, containerd, dockerd, kubelet and names added on the host agent). Confirming records your acknowledgement.</p>{/if}
     {#if draft.action === 'kill' && coverageShown && draft.enforcement_coverage === 'full'}<p>{FULL_COVERAGE_KILL_NOTE}</p>{/if}
-    {#if preview}<p>Preview: {formatNumber(preview.matched)} of the newest {formatNumber(preview.sampled)} stored events would have matched.</p>{:else}<p>No preview was run. Consider Simulate first.</p>{/if}
+    {#if preview}<p>Preview: {formatNumber(preview.matched)} of the newest {formatNumber(preview.sampled)} stored events would have matched. File and network events below medium severity are not stored and not counted.</p>{:else}<p>No preview was run. Consider Simulate first.</p>{/if}
   </div>
 </ConfirmModal>
 
 <style>
+  .hint a { text-decoration: underline; }
   .form { display: grid; gap: var(--sp-4); min-width: 0; }
   .bare { display: grid; gap: var(--sp-4); min-width: 0; margin: 0; padding: 0; border: 0; }
   .row { display: flex; flex-wrap: wrap; gap: var(--sp-3); }

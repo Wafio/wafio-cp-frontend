@@ -8,7 +8,8 @@ import type {
   CustomRuleCondition,
   CustomRuleTuning,
 } from '#lib/api.js';
-import { effectLogsOnly } from '#lib/waf-config.js';
+import { effectLogsOnly, targetParts } from '#lib/waf-config.js';
+import { fieldError, MAX_FIELDS, type TuningTargetKind } from '#lib/tuning-target.js';
 
 // Condition row model (editable UI shape)
 
@@ -79,7 +80,6 @@ export const FIELD_GROUPS: { label: string; fields: FieldDef[] }[] = [
       { value: 'method', label: 'Method' },
       { value: 'host', label: 'Host' },
       { value: 'header', label: 'Header', needsName: true, placeholder: 'Header name, e.g. authorization', prefix: 'header', lowerName: true },
-      { value: 'header_names', label: 'Any header name' },
     ],
   },
   {
@@ -97,7 +97,7 @@ export const FIELD_GROUPS: { label: string; fields: FieldDef[] }[] = [
   {
     label: 'Body (raw)',
     fields: [
-      { value: 'body', label: 'Raw body' },
+      { value: 'body', label: 'Raw body (first 4 KB)' },
       { value: 'body_size', label: 'Body size (bytes)' },
       { value: 'body_truncated', label: 'Body truncated flag' },
     ],
@@ -105,7 +105,7 @@ export const FIELD_GROUPS: { label: string; fields: FieldDef[] }[] = [
   {
     label: 'Body (JSON)',
     fields: [
-      { value: 'json', label: 'Whole JSON document', jsonScope: true },
+      { value: 'json', label: 'All JSON values', jsonScope: true },
       { value: 'json_pointer', label: 'JSON field (pointer)', needsName: true, placeholder: 'JSON pointer, e.g. /user/name, /items/*/sku', prefix: 'json', jsonScope: true },
     ],
   },
@@ -120,7 +120,7 @@ export const FIELD_GROUPS: { label: string; fields: FieldDef[] }[] = [
     fields: [
       { value: 'multipart', label: 'Part value', needsName: true, placeholder: 'Name or dot path, e.g. avatar, items.photo', prefix: 'multipart' },
       { value: 'multipart_filename', label: 'Part filename', needsName: true, placeholder: 'Part name, blank targets all parts', prefix: 'multipart:filename' },
-      { value: 'multipart_content_type', label: 'All part content types' },
+      { value: 'multipart_content_type', label: 'All part content types', prefix: 'multipart:content_type' },
       { value: 'files_count', label: 'Files count' },
     ],
   },
@@ -163,11 +163,14 @@ export function isKnownOperator(op: string): boolean {
 }
 
 // Legacy negated operators → positive operator + negate=true.
-const LEGACY_OPERATORS: Record<string, string> = {
+const NEGATED_OPERATORS: Record<string, string> = {
   not_contains: 'contains',
   not_equals: 'equals',
   not_cidr: 'cidr',
   not_in: 'in',
+};
+const LEGACY_OPERATORS: Record<string, string> = {
+  ...NEGATED_OPERATORS,
   regex: 'matches', // old GUI builder stored the display alias
 };
 
@@ -184,6 +187,17 @@ const FIELD_BASES = new Set([
 // "query" alone is rejected too: the server's field table lets query:<name>
 // replace the raw-query entry (ValidateCondition).
 const NAMED_FIELD_BASES = new Set(['header', 'cookie', 'form', 'query', 'param']);
+
+/** Whether the agent has something to read for a field name. It trims nothing and takes the part before a colon in any case. */
+export function agentReadsField(field: string): boolean {
+  const sep = field.indexOf(':');
+  const base = (sep === -1 ? field : field.slice(0, sep)).toLowerCase();
+  const name = sep === -1 ? null : field.slice(sep + 1);
+  if (['header', 'cookie', 'form', 'multipart', 'param'].includes(base)) return !!name;
+  if (base === 'query') return name !== '';
+  if (base === 'json') return !name || name.startsWith('/');
+  return FIELD_BASES.has(base);
+}
 
 /** Error text for a condition field the server would reject, else null. */
 export function conditionFieldError(field: string): string | null {
@@ -339,21 +353,35 @@ function splitField(field: string): { fieldType: string; name: string } {
   return { fieldType: field, name: '' };
 }
 
+/**
+ * What a stored operator and its negate flag mean, in the operators of the editor. A negated legacy
+ * operator with negate set is the plain test. A name the editor does not know is kept as it is.
+ */
+export function conditionMeaning(c: Pick<CustomRuleCondition, 'operator' | 'negate'>): { operator: string; negate: boolean } {
+  // A stored name in other case or with spaces shows as it is meant, so a save keeps it and the control plane corrects it.
+  const meant = String(c.operator ?? '').trim().toLowerCase();
+  return {
+    operator: LEGACY_OPERATORS[meant] ?? (isKnownOperator(meant) ? meant : c.operator),
+    negate: (meant in NEGATED_OPERATORS) !== (c.negate === true),
+  };
+}
+
 export function conditionToRow(c: CustomRuleCondition): ConditionRowModel {
   const { fieldType, name } = splitField(c.field);
-  const legacy = LEGACY_OPERATORS[c.operator];
+  const { operator, negate } = conditionMeaning(c);
   return {
     id: newRowId(),
     fieldType,
     name,
-    operator: legacy ?? c.operator,
+    operator,
     value: c.value,
-    negate: legacy !== undefined || c.negate === true,
+    negate,
     caseSensitive: c.case_sensitive === true,
-    transforms: Array.isArray(c.transforms) ? c.transforms.filter((t) => ALL_TRANSFORMS.includes(t)) : [],
+    transforms: Array.isArray(c.transforms) ? c.transforms.map((t) => t.trim().toLowerCase()).filter((t) => ALL_TRANSFORMS.includes(t)) : [],
     bodyScope: c.body_scope === 'key' || c.body_scope === 'value' ? c.body_scope : 'all',
     // Absent is off: a stored rule shows what is stored.
-    eachValue: c.each_value === true,
+    // A doubly negated condition never read single values; the plain test it becomes must not start to.
+    eachValue: c.each_value === true && !(c.negate === true && !negate),
   };
 }
 
@@ -361,7 +389,8 @@ export function rowToCondition(row: ConditionRowModel): CustomRuleCondition {
   const def = ALL_FIELDS[row.fieldType];
   let field = row.fieldType;
   if (def?.prefix) {
-    let name = row.name.trim();
+    // A name typed for another field does not go with a field that takes none.
+    let name = def.needsName ? row.name.trim() : '';
     if (def.lowerName) name = name.toLowerCase();
     if (def.prefix === 'json' && name && !name.startsWith('/')) name = `/${name}`;
     field = name ? `${def.prefix}:${name}` : def.prefix;
@@ -420,10 +449,17 @@ export function scanModeFromStored(mode: unknown): ScanMode {
 export interface TuningFormState {
   scopeLogic: 'and' | 'or';
   scopeConditions: ConditionRowModel[];
+  /** What the effect covers; '' until chosen. */
+  target: TuningTargetKind;
+  /** Field components, used when `target` is 'fields'. */
+  fields: string[];
+  /** Engines that skip the fields or the whole request, by `target`. */
   skipSemantic: string[];
   scanMode: ScanMode;
   /** Saved as `action: "log"`: a detection that would block is recorded as LOG and the request goes on. */
   logOnly: boolean;
+  /** Request parts the stored rule names without an effect on fields; they change nothing, and a save drops them. */
+  storedParts: string[];
 }
 
 export const LOG_ONLY_LABEL = 'Log only for matched requests';
@@ -433,9 +469,12 @@ export function emptyTuningState(): TuningFormState {
   return {
     scopeLogic: 'and',
     scopeConditions: [],
+    target: '',
+    fields: [],
     skipSemantic: [],
     scanMode: 'default',
     logOnly: false,
+    storedParts: [],
   };
 }
 
@@ -457,13 +496,27 @@ export function tuningFromRule(rule: CustomRule | null | undefined): TuningFormS
   // log-only choice when it lowered scores or raised the block threshold, and as nothing otherwise.
   if (Array.isArray(t.scope?.conditions)) st.scopeConditions = t.scope.conditions.map(conditionToRow);
   if (t.scope?.logic === 'or') st.scopeLogic = 'or';
+  const inTarget = t.effect?.skip_semantic_in_target;
+  if (Array.isArray(inTarget) && inTarget.length > 0) {
+    st.target = 'fields';
+    // As stored: a name the editor would refuse is reported on save, not dropped.
+    st.fields = (t.target?.components ?? []).filter((c) => typeof c === 'string');
+    st.skipSemantic = inTarget.filter((x) => typeof x === 'string');
+    return st;
+  }
+  st.target = 'request';
   if (Array.isArray(t.effect?.skip_semantic)) st.skipSemantic = t.effect.skip_semantic.filter((x) => typeof x === 'string');
   st.scanMode = scanModeFromStored(t.effect?.scan_mode);
   st.logOnly = effectLogsOnly(t.effect);
+  st.storedParts = targetParts(t.target);
   return st;
 }
 
+/** Engines of a field exemption: "*" is not one. */
+const fieldEngines = (keys: string[]) => keys.filter((k) => k !== '*');
+
 export function tuningHasEffect(st: TuningFormState): boolean {
+  if (st.target === 'fields') return st.fields.length > 0 && fieldEngines(st.skipSemantic).length > 0;
   return st.skipSemantic.length > 0 || st.scanMode !== 'default' || st.logOnly;
 }
 
@@ -475,7 +528,14 @@ export function tuningHasEffect(st: TuningFormState): boolean {
  */
 export function tuningStateError(st: TuningFormState): string | null {
   if (st.scopeConditions.length === 0) return 'Engine tuning needs at least one "Apply when" condition.';
-  if (!tuningHasEffect(st)) {
+  if (!st.target) return 'Choose what to leave unchecked: one field or a few, or the whole request.';
+  if (st.target === 'fields') {
+    if (st.fields.length === 0) return 'Name at least one field.';
+    if (st.fields.length > MAX_FIELDS) return `At most ${MAX_FIELDS} fields.`;
+    const bad = st.fields.map(fieldError).find(Boolean);
+    if (bad) return bad;
+    if (!tuningHasEffect(st)) return 'Pick at least one engine that skips the fields.';
+  } else if (!tuningHasEffect(st)) {
     return 'Engine tuning needs at least one effect: skip semantic engines, change the scan mode, or log only.';
   }
   for (const key of st.skipSemantic) {
@@ -486,13 +546,16 @@ export function tuningStateError(st: TuningFormState): string | null {
 }
 
 export function buildTuningPayload(st: TuningFormState): CustomRuleTuning {
+  const scope = { logic: st.scopeLogic, conditions: rowsToConditions(st.scopeConditions) };
+  if (st.target === 'fields') {
+    return { scope, target: { components: [...st.fields], match: 'exact' }, effect: { skip_semantic_in_target: fieldEngines(st.skipSemantic) } };
+  }
   const effect: CustomRuleTuning['effect'] = {};
   if (st.skipSemantic.length > 0) effect.skip_semantic = [...st.skipSemantic];
   if (st.scanMode !== 'default') effect.scan_mode = st.scanMode;
   if (st.logOnly) effect.action = 'log';
   return {
-    scope: { logic: st.scopeLogic, conditions: rowsToConditions(st.scopeConditions) },
-    // The effect always applies to the whole request.
+    scope,
     target: { components: [], match: 'exact' },
     effect,
   };

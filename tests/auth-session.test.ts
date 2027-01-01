@@ -88,7 +88,7 @@ describe('2FA endpoints', () => {
 
   test('disable and password change store their replacement tokens', async () => {
     respond(200, { message: 'off', token: 't-disable' });
-    await disable2fa('123456');
+    await disable2fa('123456', 'pw');
     expect(localStorage.getItem(TOKEN_KEY)).toBe('t-disable');
     respond(200, { message: 'changed', token: 't-password' });
     await changePassword('old', 'new-password');
@@ -97,13 +97,13 @@ describe('2FA endpoints', () => {
 
   test('an error keeps the old token', async () => {
     respond(400, { error: 'bad code', code: 'INVALID_TOTP_CODE' });
-    await disable2fa('000000');
+    await disable2fa('000000', 'pw');
     expect(localStorage.getItem(TOKEN_KEY)).toBe('old-token');
   });
 
   test('429 carries Retry-After as retry_after_seconds', async () => {
     respond(429, { error: 'too many', code: 'TOTP_TOO_MANY_ATTEMPTS' }, { 'Retry-After': '270' });
-    const res = await disable2fa('000000');
+    const res = await disable2fa('000000', 'pw');
     expect(res.error?.retry_after_seconds).toBe(270);
     expect(authErrorMessage(res.error)).toBe('Too many wrong codes. Try again in 4m 30s.');
   });

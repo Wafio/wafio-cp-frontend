@@ -1,7 +1,8 @@
 import { inspectionOffFromFlags } from '../../inspection';
-import { type BotMode, type ChallengeType, DEFAULT_BOT_SCORE_THRESHOLD, type Json, type PolicyDraft, type ResponseFormat, type SemanticDraft } from './draft';
+import { type BotMode, DEFAULT_BOT_SCORE_THRESHOLD, type Json, type PolicyDraft, type ResponseFormat, type SemanticDraft } from './draft';
 import { SEMANTIC_ENGINES, type SemanticKey } from './engines';
-import { entryIsOff, joinLines, num, obj, oneOf, parseEngineByteSize, storedAction, str, stringList } from './helpers';
+import { goodBotFromRaw } from './good-bots';
+import { entryIsOff, joinLines, num, obj, oneOf, positive, parseEngineByteSize, storedAction, str, stringList } from './helpers';
 import { pathRuleFromRaw } from './path-rules';
 
 /** The engines that fall back to a category's base score when they have none of their own. */
@@ -9,7 +10,6 @@ const CATEGORY_ENGINES: Record<string, SemanticKey[]> = {
   SQLi: ['sql'], XSS: ['xss'], RCE: ['cmd'], PHP: ['php'], Python: ['python'], LFI: ['lfi'], SSRF: ['ssrf'], Java: ['java']
 };
 
-const positive = (value: unknown): number | null => (typeof value === 'number' && value > 0 ? value : null);
 
 /**
  * A document of version 1 kept weak detections out of the log by setting the LOG score at the BLOCK score or above.
@@ -41,7 +41,7 @@ function semanticFromRules(r: Json, sp: Json): Record<SemanticKey, SemanticDraft
     const enabled = !entryIsOff(p, meta.key) && !(offByCategory.has(meta.key) && p.base_score == null);
     semantic[meta.key] = meta.switchOnly
       ? { enabled, block: null, soft: null }
-      : { enabled, block: num(p.block_threshold, meta.defaultBlock), soft: num(p.soft_threshold, meta.defaultSoft) };
+      : { enabled, block: positive(p.block_threshold), soft: positive(p.soft_threshold) };
     if (action) semantic[meta.key].action = action;
   }
   return semantic;
@@ -55,33 +55,35 @@ function botFromRules(r: Json): PolicyDraft['bot'] {
     baseScore: num(bot.base_score, 100),
     scoreThreshold: num(bot.score_threshold, bot.mode === 'score' ? positive(obj(r.thresholds).block) ?? DEFAULT_BOT_SCORE_THRESHOLD : DEFAULT_BOT_SCORE_THRESHOLD),
     emptyUA: bot.empty_ua_block === true,
-    headerChecks: bot.header_checks !== false,
-    clientHints: bot.client_hints_check !== false,
-    browserImpersonation: bot.browser_impersonation_check !== false,
+    headerChecks: bot.header_checks === true,
+    clientHints: bot.client_hints_check === true,
+    browserImpersonation: bot.browser_impersonation_check === true,
     blockAICrawlers: bot.block_ai_crawlers === true,
     uaBlocklist: joinLines(bot.ua_blocklist),
     uaAllowlist: joinLines(bot.ua_allowlist),
     ja4Blocklist: joinLines(bot.ja4_blocklist),
     ja4Allowlist: joinLines(bot.ja4_allowlist),
     ja3Blocklist: joinLines(bot.ja3_blocklist),
-    ja3Allowlist: joinLines(bot.ja3_allowlist)
+    ja3Allowlist: joinLines(bot.ja3_allowlist),
+    goodBots: Array.isArray(bot.good_bots) ? bot.good_bots.map((entry) => goodBotFromRaw(obj(entry))) : []
   };
 }
 
 function challengeFromRules(ch: Json): PolicyDraft['challenge'] {
   return {
     enabled: ch.enabled === true,
-    type: oneOf<ChallengeType>(ch.type, ['js_challenge', 'adaptive', 'click_puzzle', 'turnstile', 'hcaptcha'], 'js_challenge'),
+    type: str(ch.type) || 'js_challenge',
     siteKey: str(ch.site_key),
     secretKey: str(ch.secret_key),
     cookieTTL: num(ch.cookie_ttl_sec, 3600),
     trigger: oneOf(ch.trigger, ['always', 'on_bot_detect'] as const, 'always'),
     simulation: ch.simulation === true,
     ipRepEnabled: ch.ip_rep_enabled === true,
-    ipRepLevel1Block: ch.ip_rep_block_level1 !== false,
+    ipRepLevel1Block: ch.ip_rep_block_level1 === true,
     ipRepLevel2Block: ch.ip_rep_block_level2 === true,
     allowLocalIPs: ch.allow_local_ips !== false,
-    powDifficulty: [8, 12, 14, 16].includes(Number(ch.pow_difficulty)) ? Number(ch.pow_difficulty) : 12,
+    followMode: ch.follow_mode === true,
+    pageStatus: ch.page_status === 403 ? 403 : 200,
     goodBotAllowlist: joinLines(ch.good_bot_allowlist)
   };
 }
@@ -135,6 +137,8 @@ function websocketFromRules(ws: Json): PolicyDraft['websocket'] {
     maxTextBytes: num(limits.max_text_bytes, 0),
     maxBinaryBytes: num(limits.max_binary_bytes, 0),
     maxMessagesPerMin: num(limits.max_messages_per_min, 0),
+    // Off shows an empty field, not 0.
+    maxConnections: num(limits.max_connections, 0) || null,
     scanServerFrames: ws.scan_server_frames === true,
     scanBinaryHashes: ws.scan_binary_hashes === true
   };
@@ -154,28 +158,34 @@ export function draftFromRules(rules: Json | null | undefined): PolicyDraft {
     engines: {
       inspectionOff: inspectionOffFromFlags(sp),
       scanAllHeaders: sp.scan_all_headers !== false,
-      recordWeakDetections: typeof sp.record_weak_detections === 'boolean' ? sp.record_weak_detections : !weakDetectionsOffInV1(obj(r.thresholds))
+      recordWeakDetections: typeof sp.record_weak_detections === 'boolean' ? sp.record_weak_detections : !weakDetectionsOffInV1(obj(r.thresholds)),
+      refusePastLimit: sp.on_decompress_limit === 'block'
     },
     semantic: semanticFromRules(r, sp),
     geo: {
       allowIps: joinLines(geo.allow_ips),
       blockIps: joinLines(geo.block_ips),
       allowCountries: joinLines(geo.allow_countries),
-      blockCountries: joinLines(geo.block_countries)
+      blockCountries: joinLines(geo.block_countries),
+      blockUnknownCountry: geo.block_unknown_country === true
     },
     blockPolicy: {
-      enabled: bp.enabled !== false,
-      afterN: num(bp.block_after_n_blocks, 20),
-      durationSec: num(bp.block_duration_sec, 60),
-      keyFields: keyFieldsFrom(bp, 'remote_addr, user_agent'),
-      target: str(bp.target) || 'waf'
+      enabled: bp.enabled === true,
+      afterN: num(bp.block_after_n_blocks, 5),
+      countWindowSec: typeof bp.count_window_sec === 'number' ? bp.count_window_sec : 0,
+      durationSec: num(bp.block_duration_sec, 3600),
+      keyFields: keyFieldsFrom(bp, 'remote_addr'),
+      target: str(bp.target) || 'waf',
+      ipv6Network: bp.ipv6_network === true
     },
     flood: {
       enabled: l7.enabled === true,
       maxRequests: num(l7.max_requests, 100),
       windowSec: num(l7.window_sec, 60),
       keyFields: keyFieldsFrom(l7, 'remote_addr'),
-      allowIps: joinLines(l7.allow_ips)
+      allowIps: joinLines(l7.allow_ips),
+      maxPerAddress: num(l7.max_requests_per_address, null),
+      ipv6Network: l7.ipv6_network === true
     },
     bodyLimit: parseEngineByteSize(r.request_body_limit),
     bot: botFromRules(r),

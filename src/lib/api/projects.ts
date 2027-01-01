@@ -28,6 +28,10 @@ export interface Project {
   created_at: string;
   /** Never returned by the API; kept optional for older callers. */
   updated_at?: string;
+  /** Close open incidents after 14 days without a new event. A control plane without the setting does not send it. */
+  incident_auto_close?: boolean;
+  /** Open incidents when a service behaves unlike itself. A control plane without the setting does not send it. */
+  behaviour_alerts?: boolean;
 }
 
 // Projects
@@ -114,10 +118,11 @@ export async function createProject(name: string, description: string) {
   }, stringFields('id', 'name'));
 }
 
-export async function updateProject(id: string, name: string, description: string) {
+/** An undefined switch is left out of the request, and the control plane keeps the stored value. */
+export async function updateProject(id: string, name: string, description: string, incidentAutoClose?: boolean, behaviourAlerts?: boolean) {
   return api<OkResponse>(`/api/projects/${id}`, {
     method: 'PUT',
-    body: JSON.stringify({ name, description }),
+    body: JSON.stringify({ name, description, incident_auto_close: incidentAutoClose, behaviour_alerts: behaviourAlerts }),
   });
 }
 
@@ -126,7 +131,8 @@ export async function deleteProject(id: string) {
 }
 
 /**
- * Credential flags on a WAF config read. For callers below
+ * What a WAF config read says beside the rules. `own_pages` names the templates of the challenge block that differ
+ * from the control plane's built-in texts. For callers below
  * member `secrets_redacted` is true and siem.webhook_url, challenge.secret_key
  * and path-exception AES keys arrive blank; the `*_set` flags tell whether
  * one is configured.
@@ -136,6 +142,7 @@ export interface ConfigSecretFlags {
   webhook_url_set?: boolean;
   challenge_secret_key_set?: boolean;
   aes_keys_set?: boolean;
+  own_pages?: string[];
 }
 
 export async function getProjectConfig(projectId: string) {
@@ -149,7 +156,7 @@ export async function putProjectConfig(
   rules_json: Record<string, unknown>,
   expected_revision: number
 ) {
-  return api<{ok:boolean;config_revision:number}>(`/api/projects/${projectId}/config`, {
+  return api<{ok:boolean;config_revision:number;own_pages?:string[]}>(`/api/projects/${projectId}/config`, {
     method: 'PUT',
     body: JSON.stringify({ rules_json, expected_revision }),
   });

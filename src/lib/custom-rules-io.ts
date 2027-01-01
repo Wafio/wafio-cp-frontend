@@ -28,6 +28,7 @@ import {
 } from './components/rules/registry';
 import { enableRisk, type RuleRisk } from './components/rules/rule-risk';
 import { effectLogsOnly } from './waf-config';
+import { fieldError, MAX_FIELDS } from './tuning-target';
 import { SCRIPT_OWNER_MESSAGE } from './components/rules/script-access';
 
 /** Per-application rule cap (engine.MaxRulesPerApp). */
@@ -144,9 +145,33 @@ function conditionsError(raw: unknown, label: string, required: boolean): string
   return null;
 }
 
+const hasFieldExemption = (effect: Record<string, unknown>) =>
+  effect.skip_semantic_in_target !== undefined && !(Array.isArray(effect.skip_semantic_in_target) && effect.skip_semantic_in_target.length === 0);
+
+function fieldExemptionError(raw: Record<string, unknown>, effect: Record<string, unknown>): string | null {
+  const engines = effect.skip_semantic_in_target;
+  if (!Array.isArray(engines)) return 'skip_semantic_in_target must be a list';
+  for (const entry of engines) {
+    if (typeof entry !== 'string' || entry.trim() === '*' || semanticEngineError(entry)) return `skip_semantic_in_target: "${String(entry)}" is not an engine`;
+  }
+  const other = ['skip_semantic', 'scan_mode', 'action', 'weaken'].find((key) => {
+    const value = effect[key];
+    return Array.isArray(value) ? value.length > 0 : Boolean(value);
+  });
+  if (other) return `an exemption for fields cannot also have ${other}`;
+  const fields = isRecord(raw.target) ? raw.target.components : undefined;
+  if (!Array.isArray(fields) || fields.length === 0 || fields.length > MAX_FIELDS) return `an exemption for fields names 1 to ${MAX_FIELDS} fields`;
+  for (const field of fields) {
+    if (typeof field !== 'string' || fieldError(field)) return 'a field must be json:/…, form:… or multipart:…';
+  }
+  const match = (raw.target as Record<string, unknown>).match;
+  return match === undefined || match === '' || match === 'exact' ? null : 'target match must be "exact"';
+}
+
 function tuningError(raw: unknown): string | null {
   if (!isRecord(raw)) return 'tuning rule has no tuning settings';
   const effect = isRecord(raw.effect) ? raw.effect : {};
+  if (hasFieldExemption(effect)) return fieldExemptionError(raw, effect);
   // A v1 file may carry engine, target, skip_crs and sensitivity_delta. They are left out of the saved rule
   // (see importedTuning), so they are not checked here.
   const list = effect.skip_semantic;
@@ -168,6 +193,10 @@ function tuningError(raw: unknown): string | null {
 /** The tuning a file's rule is saved with: what the editor still has, none of the keys a v1 file carries for the removed rule engine. */
 function importedTuning(raw: Record<string, unknown>, scope: CustomRuleTuning['scope']): CustomRuleTuning {
   const effect = isRecord(raw.effect) ? raw.effect : {};
+  if (hasFieldExemption(effect)) {
+    const components = [...((raw.target as CustomRuleTuning['target']).components)];
+    return { scope, target: { components, match: 'exact' }, effect: { skip_semantic_in_target: effect.skip_semantic_in_target as string[] } };
+  }
   const out: CustomRuleTuning['effect'] = {};
   if (Array.isArray(effect.skip_semantic) && effect.skip_semantic.length > 0) out.skip_semantic = effect.skip_semantic as string[];
   const mode = scanModeFromStored(effect.scan_mode);

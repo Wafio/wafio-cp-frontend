@@ -2,16 +2,28 @@
  * Incident triage: incidents grouped by
  * host × tactic × process so repeated observations (sshd, cron, health
  * checks) collapse into one row with counts, bulk Acknowledge/Resolve, and a
- * "suppress from incident" prefill for a detection-rule exception.
+ * "mark as known program" prefill for a detection-rule exception.
  *
  * The control plane keys an unresolved incident by agent × technique ×
  * process; grouping by host (all of a host's agents) and tactic (all of its
  * techniques) is what makes the queue short.
  */
-import type { HostIncident } from '#lib/api.js';
+import type { DetectionRule, HostIncident, RuleCondition, TraceEvent } from '#lib/api.js';
+import { formatDateTime } from '../../format';
 import { severityRank } from '../../tone';
-import { eventNamesForTechniques } from './mitre';
-import type { DetectionRuleDraft } from './detection';
+import { eventNamesForTechniques, fromCorrelationChain, incidentBehaviour } from './mitre';
+import {
+  DEFAULT_PRIORITY,
+  FIRST_BUILTIN_RAISE_PRIORITY,
+  KNOWN_PROGRAM_TAG,
+  OPEN_WRITE_FLAGS,
+  PASSWORD_FILES,
+  severityLevelName,
+  type DetectionRuleDraft,
+  ONE_PROGRAM_PRIORITY,
+  isOneProgram,
+  leavesPasswordFilesOut,
+} from './detection';
 
 export interface HostRef {
   id: string;
@@ -126,6 +138,58 @@ export function compareGroups(a: IncidentGroup, b: IncidentGroup): number {
   );
 }
 
+export interface ProgramPathSeen {
+  path: string;
+  /** Confirmed on the host (HostIncident.exe_on_host). */
+  onHost: boolean;
+}
+
+/** The program paths of the incidents, each once. */
+export function programPaths(incidents: ReadonlyArray<Pick<HostIncident, 'exe_path' | 'exe_on_host'>>): ProgramPathSeen[] {
+  const seen = new Map<string, ProgramPathSeen>();
+  for (const { exe_path, exe_on_host } of incidents) {
+    if (exe_path) seen.set(`${exe_on_host === true}\u0000${exe_path}`, { path: exe_path, onHost: exe_on_host === true });
+  }
+  return [...seen.values()];
+}
+
+/** What the group's process did, one phrase for each kind of incident in it. */
+export function groupBehaviour(group: Pick<IncidentGroup, 'incidents'>): string {
+  return [...new Set(group.incidents.map((i) => (i.behaviour ? 'Behaved unlike itself' : incidentBehaviour(i))))].join('; ');
+}
+
+/** A chain that asks for a minimum severity no longer matches the lowered events; every other chain does. */
+export const CHAIN_NOTE = 'A known-program rule does not stop a chain, unless the chain asks for a minimum severity.';
+
+/** Why the group's process cannot be marked as a known program; '' when it can. */
+export function knownProgramBlocker(group: Pick<IncidentGroup, 'comm' | 'incidents'>): string {
+  if (group.comm === UNKNOWN_PROCESS) return 'These incidents have no process name, so there is no program to mark';
+  if (group.incidents.every(fromCorrelationChain)) return `A correlation chain opened these incidents. ${CHAIN_NOTE}`;
+  return '';
+}
+
+/** What the conditions of a saved exception leave as it was. */
+function keptByConditions(conditions: readonly RuleCondition[]): string {
+  // flags holds the open flags only for openat; for other events it is a mode, a group or a process ID.
+  const onlyOpens = conditions.some((c) => c.field === 'event_name' && [c.value].flat().join() === 'openat' && (c.op === 'eq' || c.op === 'in'));
+  const writes = onlyOpens && conditions.some((c) => c.field === 'flags' && c.op === 'bit_none' && Number(c.value) === OPEN_WRITE_FLAGS);
+  return `${writes ? ' Writes to files are still reported.' : ''}${leavesPasswordFilesOut(conditions) ? ' Access to password files is still reported.' : ''}`;
+}
+
+/** What a rule saved from the prefill does; the operator may have changed the prefill before saving. */
+export function savedExceptionText(
+  rule: Pick<DetectionRule, 'action' | 'enabled' | 'severity_override' | 'priority' | 'conditions'>,
+  comm: string,
+): string {
+  if (!rule.enabled) return 'The rule is saved but disabled, so it changes nothing yet.';
+  if (rule.action === 'suppress') return `New events of ${comm} that match the rule are dropped as they arrive.${keptByConditions(rule.conditions)}`;
+  if (rule.action === 'downgrade' && (rule.severity_override ?? 4) < 3) {
+    const builtin = rule.priority >= FIRST_BUILTIN_RAISE_PRIORITY ? 'a built-in rule tags or raises them, ' : '';
+    return `New events of ${comm} that match the rule stay in the activity view at ${severityLevelName(rule.severity_override)} severity and open no incidents, unless ${builtin}a correlation chain completes or an enforcement policy matches them.${keptByConditions(rule.conditions)}`;
+  }
+  return 'As saved, this rule does not stop new incidents.';
+}
+
 export type IncidentAction = 'ack' | 'resolve';
 
 /** An incident the action changes: ack needs "open", resolve anything unresolved. */
@@ -212,39 +276,112 @@ export interface SuppressionPrefill {
   hostLabel?: string;
   /** Event names the exception covers (empty when the technique is unmapped). */
   eventNames: string[];
-  /** Shown in the editor when the prefill could not be narrowed. */
+  /** Shown in the editor when the rule needs a second look. */
   warning?: string;
+  /** Title of the editor. */
+  title?: string;
+  /** Said under the title in the editor. */
+  context?: string;
 }
 
 /**
- * A detection-rule draft that suppresses the observations behind a group:
- * process name equals the group's process AND event name is one of the
- * events the control plane maps to the group's techniques. The operator
- * reviews and saves it; nothing is written here.
+ * A detection-rule draft that registers the group's process as known: process name equals the group's
+ * process AND event name is one of the events the control plane maps to the group's techniques. It lowers
+ * those events instead of dropping them: they stay stored, and incidents start at high. When every incident
+ * has a program path confirmed on the host, the path is a condition too. The rule runs before the built-in
+ * rules only for one or two such paths of one program each (isOneProgram) that run as root; otherwise it runs
+ * after them. It always leaves password files out. A rule for file opens leaves writes out; its flags condition
+ * means that only for openat, so it covers no other event. The operator reviews and saves it; nothing is written here.
  */
 export function suppressionPrefill(group: Pick<IncidentGroup, 'host' | 'tactic' | 'techniques' | 'comm' | 'incidents'>): SuppressionPrefill {
-  const eventNames = eventNamesForTechniques(group.techniques);
+  // An incident a chain opened carries the chain's technique, which says nothing about what the program did.
+  const own = group.incidents.filter((i) => !fromCorrelationChain(i));
+  const mapped = eventNamesForTechniques(own.map((i) => i.technique_id ?? ''));
+  const eventNames = mapped.includes('openat') ? ['openat'] : mapped;
+  // flags are the open flags only for openat, so the condition may stand next to no other event.
+  const opens = eventNames.join() === 'openat';
+  // A list is typed with commas, so two or more paths cannot be one when a path holds a comma.
+  const confirmed = own.every((i) => i.exe_on_host && i.exe_path) ? [...new Set(own.map((i) => i.exe_path!))].sort() : [];
+  const paths = confirmed.length === 1 || confirmed.every((path) => !path.includes(',')) ? confirmed : [];
+  const oneProgram = paths.length > 0 && paths.every(isOneProgram);
+  const first = oneProgram && paths.length <= 2 && eventNames.length > 0;
   const conditions = [{ field: 'comm', op: 'eq', value: group.comm === UNKNOWN_PROCESS ? '' : group.comm }];
-  if (eventNames.length > 0) conditions.push({ field: 'event_name', op: 'in', value: eventNames.join(', ') });
+  if (paths.length > 0) conditions.push({ field: 'exe_path', op: paths.length === 1 ? 'eq' : 'in', value: paths.join(', ') });
+  // Another user can start the same program with a library of their own (LD_PRELOAD).
+  if (first) conditions.push({ field: 'uid', op: 'eq', value: '0' });
+  // Without an event name the empty condition makes the operator choose one before the rule can be saved.
+  conditions.push({ field: 'event_name', op: 'in', value: eventNames.join(', ') });
+  if (opens) conditions.push({ field: 'flags', op: 'bit_none', value: String(OPEN_WRITE_FLAGS) });
+  conditions.push({ field: 'filename', op: 'not_in', value: PASSWORD_FILES.join(', ') });
   const techniques = group.techniques.length ? group.techniques.join(', ') : 'no technique';
-  const warning =
+  // One path that is not confirmed leaves the rule with the name alone, which covers that program too.
+  const unconfirmed = [...new Set(own.flatMap((i) => (i.exe_path && !i.exe_on_host ? [`“${i.exe_path}”`] : [])))];
+  const named = unconfirmed.slice(0, 3).join(', ') + (unconfirmed.length > 3 ? ` and ${unconfirmed.length - 3} more` : '');
+  const warnings = [
+    unconfirmed.length
+      ? `Not confirmed on the host: ${named}. The rule matches the process name only, so it also covers the program at ${unconfirmed.length === 1 ? 'that path' : 'those paths'}.`
+      : '',
     eventNames.length === 0
-      ? `These incidents have no ATT&CK technique mapping, so the exception cannot be narrowed to their events. As prefilled it suppresses every event of "${group.comm}" on this host; add a condition before saving.`
-      : undefined;
+      ? 'These incidents have no ATT&CK technique mapping, so enter the events to lower before saving. For openat, writes are lowered too unless you add the condition Operation flags has none of the bits 579.'
+      : '',
+    group.incidents.some(fromCorrelationChain) ? 'A correlation chain opened some of these incidents. The rule takes no events from them.' : '',
+    mapped.length > eventNames.length ? `The rule covers the file opens only, not ${mapped.filter((n) => n !== 'openat').join(', ')}.` : '',
+  ].filter(Boolean);
+  let recognised = 'The program is recognised by its name only.';
+  if (paths.length > 0) {
+    recognised = 'Matched by name and program path, so a program elsewhere with the same name is still reported.';
+    if (!oneProgram) recognised += ' Other programs or scripts run through this program too.';
+    else if (first) recognised += ' The rule runs before the built-in rules and holds while the program runs as root.';
+  }
+  recognised += ' Access to password files is still reported.';
+  const covers = opens
+    ? 'The rule lowers every other file this program reads on this host, not only the ones in these incidents; writes are still reported.'
+    : eventNames.length > 0
+      ? 'The rule lowers every such event of this program on this host, not only the ones in these incidents.'
+      : '';
+  const stillReported = opens ? '; writes and password files are still reported' : '; access to password files is still reported';
   return {
     hostId: group.host.id,
     hostLabel: group.host.label,
     eventNames,
-    warning,
+    warning: warnings.join(' ') || undefined,
+    title: 'Mark as known program',
+    context: [
+      recognised,
+      covers,
+      first ? '' : 'Events that a built-in rule tags or raises keep their severity.',
+      CHAIN_NOTE,
+      'A condition on user ID, parent process or file path narrows the rule.',
+    ].filter(Boolean).join(' '),
     draft: {
-      name: `Exception: ${group.comm} · ${group.tactic}`.slice(0, 120),
-      description: `Created from ${group.incidents.length} incident${group.incidents.length === 1 ? '' : 's'} (${techniques}) on ${group.host.label}. Suppresses these observations at ingest.`,
+      name: `Known program: ${group.comm} · ${group.tactic}`.slice(0, 120),
+      description: `Created from ${group.incidents.length} incident${group.incidents.length === 1 ? '' : 's'} (${techniques}) on ${group.host.label}. Lowers ${opens ? 'every file read' : 'these events'} of this program${paths.length > 0 ? ` at ${paths.join(', ')}` : ''} to low severity as they arrive${stillReported}.`,
+      enabled: true,
+      action: 'downgrade',
+      conditions,
+      severity_override: 1,
+      priority: first ? ONE_PROGRAM_PRIORITY : DEFAULT_PRIORITY,
+      tags: KNOWN_PROGRAM_TAG,
+    },
+  };
+}
+
+/** The exception made from one event: it drops that program's events of that name, after the built-in rules. */
+export function eventExceptionPrefill(event: Pick<TraceEvent, 'comm' | 'event_name' | 'timestamp'>, hostId: string): SuppressionPrefill {
+  const conditions = [{ field: 'comm', op: 'eq', value: event.comm ?? '' }];
+  if (event.event_name) conditions.push({ field: 'event_name', op: 'eq', value: event.event_name });
+  return {
+    hostId,
+    eventNames: event.event_name ? [event.event_name] : [],
+    draft: {
+      name: `Exception: ${event.comm || 'process'} ${event.event_name}`.trim(),
+      description: `Created from a ${event.event_name} event of ${event.comm || 'an unknown process'} at ${formatDateTime(event.timestamp, { seconds: true })}.`,
       enabled: true,
       action: 'suppress',
       conditions,
       severity_override: null,
-      priority: 100,
-      tags: 'triage-exception',
+      priority: DEFAULT_PRIORITY,
+      tags: 'explore-exception',
     },
   };
 }

@@ -45,7 +45,7 @@ describe('custom rule stages', () => {
     // Script budgets: engine.DefaultScriptRuleTimeout / DefaultScriptRulesBudget.
     expect(RULE_STAGES.script.effect).toContain('5 ms');
     expect(RULE_STAGES.script.effect).toContain('15 ms');
-    expect(SCRIPT_FAST_PATH).toMatch(/score 0/);
+    expect(SCRIPT_FAST_PATH).toMatch(/action "allow"/);
     expect(SCRIPT_SKIPPED_WHEN).toMatch(/Match & act/);
     expect(SCRIPT_SKIPPED_WHEN).toMatch(/strong detection/);
     for (const check of ['body size', 'smuggling', 'GraphQL', 'L7 flood', 'geoblocking', 'bot']) {

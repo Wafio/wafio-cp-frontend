@@ -122,7 +122,7 @@ describe('Speed tab, every part off, with an agent that knows them', () => {
     expect(section).toContain('Ask the application (recommended)');
     expect(section).toContain('Files in the folder come from it; everything else goes to your application as before. For a PHP site, choose its public folder.');
     expect(section).toContain('Answer Not found');
-    expect(section).toContain('The folder is the whole site; your application gets no requests.');
+    expect(section).toContain('The folder is the whole site. Your application gets no requests, except WebSocket connections and paths under Backends by path.');
     expect(section).toContain(FILES_FIXED);
     expect(section).toContain('Save files');
   });

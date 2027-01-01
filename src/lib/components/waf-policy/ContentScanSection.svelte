@@ -5,6 +5,7 @@
 <script lang="ts">
   import Field from '#lib/components/ui/Field.svelte';
   import PolicySection from './PolicySection.svelte';
+  import Alert from '#lib/components/ui/Alert.svelte';
   import Switch from '#lib/components/ui/Switch.svelte';
   import Select from '#lib/components/ui/Select.svelte';
   import ByteSizeInput from './ByteSizeInput.svelte';
@@ -38,12 +39,12 @@
   <div class="wp-grid">
     <Field
       label="Request body limit"
-      hint="Requests with a larger body are blocked before inspection. Empty = no size limit is enforced. Up to 1 GiB."
+      hint="Requests with a larger body are blocked before inspection. Max body size of the application (Routing, Proxy settings) applies as well: the smaller one wins, and it is the only one while this is empty. Up to 1 GiB."
       error={form.error('bodyLimit')}
       id={fieldId('bodyLimit')}
       optional
     >
-      {#snippet children(c)}<ByteSizeInput {...c} bind:value={form.draft.bodyLimit} emptyLabel="No limit" placeholder="5" disabled={readonly} />{/snippet}
+      {#snippet children(c)}<ByteSizeInput {...c} bind:value={form.draft.bodyLimit} emptyLabel="Application's limit" placeholder="5" disabled={readonly} />{/snippet}
     </Field>
   </div>
 
@@ -77,6 +78,9 @@
         <div class="wp-stack">
           <Switch bind:checked={form.draft.contentScan.multipart} id={fieldId('contentScan.multipart')} disabled={readonly} label="Multipart file uploads" hint="Check each file sent through a form." />
           <Switch bind:checked={form.draft.contentScan.rawBody} id={fieldId('contentScan.rawBody')} disabled={readonly} label="Raw request bodies" hint="Check the whole body of other requests, whatever the content type." />
+          {#if !form.draft.contentScan.multipart && !form.draft.contentScan.rawBody}
+            <Alert tone="warning" compact>Both are off, so nothing is scanned.</Alert>
+          {/if}
         </div>
       </div>
       <p class="wp-note wp-muted">Archives are checked without extraction. A file without a hash match is not guaranteed to be safe.</p>

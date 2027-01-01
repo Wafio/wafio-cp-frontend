@@ -1,7 +1,8 @@
 <!--
   WAF agent, the applications this agent serves (each links to its single
   application page), "Add application" with the shared AppRouteForm,
-  and the agent's inspection health, SIEM delivery and security data.
+  and the agent's connection limit, inspection health, SIEM delivery and
+  security data.
   Editing an application's routing, its WAF configuration and its block
   window live on the application page; the agent page lists and assigns.
 -->
@@ -23,7 +24,7 @@
   import { getProjectContext } from '#lib/project-context.svelte.js';
   import { createPoller } from '#lib/polling.svelte.js';
   import { parseSIEMDelivery } from '#lib/siem-delivery.js';
-  import { ANALYZE_P99_BUDGET_US, formatLatencyMs, healthPanicked, healthReported, latencyGapText, latencyOverBudget, rulesNotApplied, wafHealthItems } from '#lib/waf-health.js';
+  import { ANALYZE_P99_BUDGET_US, bundleOverLimitText, formatLatencyMs, healthPanicked, healthReported, latencyGapText, latencyOverBudget, rulesNotApplied, wafHealthItems } from '#lib/waf-health.js';
   import { modeTone } from '#lib/tone.js';
   import ProxyWarningBadge from '#lib/components/apps/ProxyWarningBadge.svelte';
   import { scriptRulesWarning } from '#lib/inspection.js';
@@ -46,6 +47,7 @@
     type DataTableColumn,
   } from '#lib/components/ui/index.js';
   import AppRouteForm from '#lib/components/apps/AppRouteForm.svelte';
+  import AgentConnectionLimit from '#lib/components/AgentConnectionLimit.svelte';
   import { appHref } from '#lib/components/apps/app-page.js';
   import { agentRouteBodyFrom, emptyRouteForm, listenLabel, parseUpstream, PROTECTION_MODE_TEXT, type RouteForm } from '#lib/components/apps/route-model.js';
 
@@ -73,7 +75,7 @@
     const project = projectId;
     const id = agentId;
     const offset = routesOffset;
-    const [agentRes, routesRes] = await Promise.all([getAgent(id), listAgentRoutes(project, id, { limit: PAGE_SIZE, offset })]);
+    const [agentRes, routesRes] = await Promise.all([getAgent(id), listAgentRoutes(project, id, { limit: PAGE_SIZE, offset }, true)]);
     if (my !== epoch) return;
     loading = false;
     if (agentRes.error || !agentRes.data) {
@@ -194,7 +196,10 @@
     closeAdd();
     toast.success(`${agent?.name ?? 'The agent'} starts serving it with its next configuration bundle.`, `${form.name.trim()} added`);
     const warnings = res.data?.route?.proxy_warnings ?? [];
-    if (warnings.length) toast.warning(warnings.map((w) => w.message).join(' '), 'Review the proxy trust settings');
+    const outdated = warnings.filter((w) => w.code === 'POLICY_NEEDS_NEWER_AGENT');
+    const trust = warnings.filter((w) => !outdated.includes(w));
+    if (trust.length) toast.warning(trust.map((w) => w.message).join(' '), 'Review the proxy trust settings');
+    if (outdated.length) toast.warning(outdated.map((w) => w.message).join(' '), 'Update the WAF agent');
     await poller.trigger();
     return null;
   }
@@ -262,6 +267,10 @@
       <Alert tone="warning" message="This is not a WAF agent; it cannot serve applications. Open it from Hosts." />
     {/if}
 
+    {#if agent.bundle_over_limit}
+      <Alert tone="warning" title="This agent gets no new settings" message={`${bundleOverLimitText(agent.bundle_over_limit)} Delete or shorten custom rules or lists, or move applications to another agent.`} />
+    {/if}
+
     {#if scriptWarning}
       <Alert tone="warning" title="Script rules do not run on this agent" message={scriptWarning} />
     {/if}
@@ -278,6 +287,7 @@
         {columns}
         rowKey={(r) => r.app_id}
         caption={`Applications served by ${agent.name}`}
+        stack
         loading={loading && routes.length === 0}
         error={routesError || null}
         onretry={() => void poller.trigger()}
@@ -312,6 +322,10 @@
         {/snippet}
       </DataTable>
     </section>
+
+    {#if !agent.kind || agent.kind === 'waf'}
+      <AgentConnectionLimit {projectId} {agent} canConfigure={ctx.canConfigure} onchanged={() => poller.trigger()} />
+    {/if}
 
     <section class="panel" aria-labelledby="health-title">
       <header class="panel-head">

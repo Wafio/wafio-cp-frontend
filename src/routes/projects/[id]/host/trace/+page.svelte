@@ -61,7 +61,7 @@
   import { enforcementEntryKey, timeOf, traceEventKey } from '#lib/components/runtime/explore.js';
   import type { DetectionRuleDraft } from '#lib/components/runtime/detection.js';
   import { draftFromEvent, type PolicyDraft } from '#lib/components/runtime/policy.js';
-  import type { SuppressionPrefill } from '#lib/components/runtime/triage.js';
+  import { eventExceptionPrefill, type SuppressionPrefill } from '#lib/components/runtime/triage.js';
   import {
     RUNTIME_TABS,
     exploreSearch,
@@ -112,8 +112,8 @@
     hostId: string;
     hostLabel: string;
     rule: DetectionRule | null;
-    prefill: { draft: DetectionRuleDraft; warning?: string; context?: string } | null;
-    onsaved?: () => void;
+    prefill: { draft: DetectionRuleDraft; warning?: string; context?: string; title?: string } | null;
+    onsaved?: (rule: DetectionRule) => void;
   } | null>(null);
   let policiesVersion = $state(0);
   let rulesVersion = $state(0);
@@ -309,36 +309,28 @@
     liveEnforcement.setAccept((entry) => timeOf(entry.timestamp) >= timeOf(clearedAt));
   }
 
-  function openRuleEditor(options: { rule?: DetectionRule | null; prefill?: SuppressionPrefill | null; onsaved?: () => void; hostId?: string; hostLabel?: string }) {
+  function openRuleEditor(options: { rule?: DetectionRule | null; prefill?: SuppressionPrefill | null; onsaved?: (rule: DetectionRule) => void; hostId?: string; hostLabel?: string }) {
     if (!options.rule && !canConfigure) return;
     ruleEditor = {
       hostId: options.hostId ?? options.prefill?.hostId ?? scope.hostId,
       hostLabel: options.hostLabel ?? hostName,
       rule: options.rule ?? null,
-      prefill: options.prefill ? { draft: options.prefill.draft, warning: options.prefill.warning } : null,
+      prefill: options.prefill ?? null,
       onsaved: options.onsaved,
     };
   }
 
   function suppressEvent(event: TraceEvent) {
-    const conditions = [{ field: 'comm', op: 'eq', value: event.comm ?? '' }];
-    if (event.event_name) conditions.push({ field: 'event_name', op: 'eq', value: event.event_name });
-    openRuleEditor({
-      prefill: {
-        hostId: scope.hostId,
-        eventNames: event.event_name ? [event.event_name] : [],
-        draft: {
-          name: `Exception: ${event.comm || 'process'} ${event.event_name}`.trim(),
-          description: `Created from a ${event.event_name} event of ${event.comm || 'an unknown process'} at ${formatDateTime(event.timestamp, { seconds: true })}.`,
-          enabled: true,
-          action: 'suppress',
-          conditions,
-          severity_override: null,
-          priority: 100,
-          tags: 'explore-exception',
-        },
-      },
-    });
+    openRuleEditor({ prefill: eventExceptionPrefill(event, scope.hostId) });
+  }
+
+  /** A section of the Policies tab of a host. */
+  function policiesHref(host: string, section: PolicySection, ruleFilter: 'known' | '' = ''): string {
+    const params = new URLSearchParams(page.url.search);
+    params.set('host', host);
+    params.delete('incident');
+    params.delete('technique');
+    return `${page.url.pathname}${runtimeSearch(params, { tab: 'policies', section, ruleFilter })}`;
   }
 
   const runtimeTabs = $derived<TabItem[]>(
@@ -497,6 +489,9 @@
                   onexplore={openExplore}
                   onsuppress={(prefill, onsaved) => openRuleEditor({ prefill, onsaved, hostLabel: prefill.hostLabel })}
                   oncounts={(counts) => (openIncidents = counts.open)}
+                  autoClose={project.project?.incident_auto_close}
+                  knownHref={(host) => policiesHref(host, 'detection', 'known')}
+                  servicesHref={(host) => policiesHref(host, 'services')}
                 />
               {:else if url.tab === 'explore'}
                 <ExploreView
@@ -531,6 +526,10 @@
                   oneditpolicy={(policy) => (policyEditor = { policy, prefill: null })}
                   oneditrule={(rule) => openRuleEditor({ rule })}
                   onpoliciesimported={() => (policiesVersion += 1)}
+                  ruleFilter={url.ruleFilter}
+                  onrulefilter={(ruleFilter) => void patchUrl({ ruleFilter })}
+                  services={project.project?.behaviour_alerts !== undefined}
+                  {hostLabel}
                 />
               {:else if url.tab === 'agent'}
                 <AgentView {projectId} {scope} {hostLabel} {status} {stats} {eventTypes} {canConfigure} {canManage} onsaved={() => loadStatus()} />
@@ -568,11 +567,11 @@
     prefill={ruleEditor?.prefill ?? null}
     {canConfigure}
     onclose={() => (ruleEditor = null)}
-    onsaved={() => {
+    onsaved={(rule) => {
       const done = ruleEditor?.onsaved;
       ruleEditor = null;
       rulesVersion += 1;
-      done?.();
+      done?.(rule);
     }}
   />
 {/if}

@@ -163,7 +163,7 @@
   .hl-chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: 0; padding: 0; list-style: none; }
   .hl-chip {
     padding: 0 var(--sp-2);
-    min-height: 24px;
+    min-height: max(24px, var(--tap-min));
     border: 1px solid var(--border-strong);
     border-radius: var(--radius);
     background: var(--bg-card);
@@ -178,7 +178,7 @@
   .hl-input {
     box-sizing: border-box;
     width: 100%;
-    min-height: 36px;
+    min-height: max(36px, var(--tap-min));
     padding: var(--sp-2) var(--sp-3);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius);

@@ -5,6 +5,7 @@
  */
 import type { HostIncident, OverviewAgentEvidence, OverviewEvidence, OverviewEvidenceAction } from './api';
 import { severityRank } from './tone';
+import { behaviourOf, fromCorrelationChain, LOST_EVENTS_TECHNIQUE, mitreLabel } from './components/runtime/mitre';
 
 export function scopedWAFAgents<T extends { host_id?: string | null }>(agents: T[], hostID: string): T[] {
   return hostID ? agents.filter(agent => agent.host_id === hostID) : agents;
@@ -36,6 +37,8 @@ export interface AttentionItem {
   observedAt: string | null;
   dueAt: string | null;
   href: string;
+  /** Program path of an incident, shown under the process name. */
+  program?: { path: string; onHost: boolean };
 }
 
 export interface AttentionGroup {
@@ -47,6 +50,8 @@ export interface AttentionGroup {
   title: string;
   /** One line under the title: count, processes, events. */
   summary: string;
+  /** ATT&CK technique and tactic of an incident group, as a small last line. */
+  mitre?: string;
   count: number;
   /** Most recent observation in the group (ISO), for sorting and display. */
   lastObserved: string | null;
@@ -123,26 +128,33 @@ function addIncidents(ctx: AttentionContext, incidents: HostIncident[]): void {
     if (incident.status === 'resolved') continue;
     const hostId = ctx.agents.get(incident.agent_id)?.host_id ?? null;
     const host = ctx.hostName(hostId) ?? ctx.agents.get(incident.agent_id)?.name ?? 'Unknown host';
+    // A service behaving unlike itself is one problem per host, whichever technique each incident has.
+    const behaved = Boolean(incident.behaviour);
     const rule = incident.technique_id || incident.tactic || 'Runtime rule';
-    const ruleName = [incident.technique_id, incident.tactic].filter(Boolean).join(' ') || 'Runtime incident';
-    const key = `incident:${hostId ?? incident.agent_id}:${rule}`;
+    const key = `incident:${hostId ?? incident.agent_id}:${behaved ? 'behaviour' : rule}`;
     ctx.add(key, () => ({
       key,
       kind: 'incident',
-      title: `${ruleName} on ${host}`,
+      title: '',
       summary: '',
+      mitre: behaved ? undefined : mitreLabel(incident.technique_id, incident.tactic),
       action: { label: '', href: '' },
     }), {
       id: incident.id,
-      label: `${incident.comm || 'unknown process'}${incident.status === 'acknowledged' ? ' (acknowledged)' : ''}`,
+      label: `${incident.comm || (incident.technique_id === LOST_EVENTS_TECHNIQUE ? 'host agent report' : 'unknown process')}${incident.status === 'acknowledged' ? ' (acknowledged)' : ''}`,
       detail: `${plural(incident.event_count ?? 0, 'event')}${incident.sample_description ? ` · ${incident.sample_description}` : ''}`,
       severity: incident.severity_name || 'high',
       observedAt: incident.last_seen_at ?? null,
       dueAt: null,
       href: runtimeHref(ctx.root, { host: hostId, incident: incident.id }),
+      // A lost-events report and a service are no program; any other incident without a path says that it has none.
+      ...(behaved || incident.technique_id === LOST_EVENTS_TECHNIQUE ? {} : { program: { path: incident.exe_path ?? '', onHost: incident.exe_on_host === true } }),
     });
-    const fact = ctx.facts(key, hostId, incident.technique_id || '');
+    const fact = ctx.facts(key, hostId, behaved ? '' : incident.technique_id || '');
+    if (behaved) fact.behaviour = { sample: incident.sample_description ?? '' };
     fact.events += incident.event_count ?? 0;
+    fact.hostName = host;
+    if (fromCorrelationChain(incident)) fact.chains += 1;
     if (incident.comm) fact.processes.push(incident.comm);
   }
 }
@@ -278,7 +290,7 @@ export function groupAttention(input: AttentionInput): AttentionGroup[] {
     facts: (key, host, rule) => {
       let value = incidentFacts.get(key);
       if (!value) {
-        value = { events: 0, processes: [], host, rule };
+        value = { events: 0, processes: [], host, rule, hostName: '', chains: 0 };
         incidentFacts.set(key, value);
       }
       return value;
@@ -318,6 +330,27 @@ interface IncidentFacts {
   processes: string[];
   host: string | null;
   rule: string;
+  /** Host name, set with the incident list only: it titles the group. */
+  hostName: string;
+  /** Incidents of the group that a correlation chain opened. */
+  chains: number;
+  /** Set for the incidents of services that behaved unlike themselves; `sample` is the text of one of them. */
+  behaviour?: { sample: string };
+}
+
+/** The behaviour in plain words. The incidents stay open when a program is marked as known, so it says nothing about that. */
+function incidentTitle(count: number, fact: IncidentFacts): string {
+  if (fact.behaviour) {
+    const services = new Set(fact.processes).size;
+    return services > 1
+      ? `${services} services behaved unlike themselves on ${fact.hostName}`
+      : `${fact.processes[0] ?? 'A service'} behaved unlike itself on ${fact.hostName}`;
+  }
+  if (fact.rule === LOST_EVENTS_TECHNIQUE) return `Some runtime events on ${fact.hostName} were not recorded`;
+  if (fact.chains === count) return `A correlation chain matched on ${fact.hostName}`;
+  const who = new Set(fact.processes).size > 1 ? 'Programs' : 'A program';
+  if (fact.chains) return `${who} ${behaviourOf(fact.rule)} on ${fact.hostName}, including a correlation chain`;
+  return `${who} ${behaviourOf(fact.rule)} on ${fact.hostName}`;
 }
 
 function finishGroup(group: AttentionGroup, root: string, fact: IncidentFacts | undefined): void {
@@ -325,10 +358,12 @@ function finishGroup(group: AttentionGroup, root: string, fact: IncidentFacts | 
   const single = group.count === 1 ? group.items[0] : null;
   switch (group.kind) {
     case 'incident': {
-      const parts = [plural(group.count, 'open incident')];
-      if (fact?.processes.length) parts.push(listPreview(fact.processes));
-      if (fact?.events) parts.push(plural(fact.events, 'event'));
-      group.summary = parts.join(' · ');
+      // Without incident details the group keeps its title by host and has only a count.
+      if (fact?.hostName) group.title = incidentTitle(group.count, fact);
+      const parts = [fact?.processes.length ? listPreview(fact.processes, 1) : plural(group.count, 'open incident')];
+      if (fact?.events) parts.push(plural(fact.events, fact.rule === LOST_EVENTS_TECHNIQUE ? 'report' : 'event'));
+      // One incident of a service says what happened better than its name and a count.
+      group.summary = (single && fact?.behaviour?.sample) || parts.join(' · ');
       group.action = single
         ? { label: 'Open incident', href: single.href }
         : { label: `Review ${group.count} incidents`, href: runtimeHref(root, { host: fact?.host, technique: fact?.rule || undefined }) };

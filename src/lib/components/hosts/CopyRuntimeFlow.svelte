@@ -30,6 +30,7 @@
   } from '#lib/api.js';
   import { enforcementTone } from '#lib/tone.js';
   import { tierFor, typedConfirmationMatches, ENFORCING_POLICY_ACTIONS } from '#lib/confirm-tiers.js';
+  import { draftFromPolicy, sudoWarning } from '#lib/components/runtime/policy.js';
   import { chunkIds, hostCountPhrase, hostsWithLabel, mergeApplyResponses, partialApplyResponse, replaceResults } from '#lib/host-fleet.js';
   import { sortHosts } from '#lib/host-nav.js';
   import { toast } from '#lib/stores/toast.js';
@@ -38,7 +39,7 @@
   import { loadFleet } from './fleet-loader';
 
   type Step = 'source' | 'targets' | 'preview' | 'confirm' | 'results';
-  type Item = { id: string; name: string; action: string; enabled: boolean; enforcing: boolean };
+  type Item = { id: string; name: string; action: string; enabled: boolean; enforcing: boolean; sudo?: string | null };
 
   let {
     open = false,
@@ -142,7 +143,7 @@
       if (source !== hostId) return;
       itemsLoading = false;
       if (res.error) itemsError = res.error.error;
-      else items = (res.data ?? []).map((p: EnforcementPolicy) => ({ id: String(p.id), name: p.name, action: p.action, enabled: p.enabled, enforcing: p.enabled && (ENFORCING_POLICY_ACTIONS as readonly string[]).includes(p.action) }));
+      else items = (res.data ?? []).map((p: EnforcementPolicy) => ({ id: String(p.id), name: p.name, action: p.action, enabled: p.enabled, enforcing: p.enabled && (ENFORCING_POLICY_ACTIONS as readonly string[]).includes(p.action), sudo: p.enabled ? sudoWarning(draftFromPolicy(p)) : null }));
     } else {
       const res = await listDetectionRules(projectId, hostId, { limit: 100 });
       if (source !== hostId) return;
@@ -167,6 +168,7 @@
   const sourceName = $derived(sourceHost?.name ?? (source ? 'the source host' : ''));
   const pickedItems = $derived(items.filter((i) => picked.includes(i.id)));
   const enforcingCount = $derived(pickedItems.filter((i) => i.enforcing).length);
+  const sudoNotes = $derived([...new Set(pickedItems.flatMap((i) => i.sudo ?? []))]);
   const sourceProblem = $derived(!source ? 'Choose the source host.' : !picked.length ? `Choose at least one ${noun}.` : picked.length > 50 ? `Copy at most 50 ${nouns} at once.` : null);
 
   const candidates = $derived(fleet.filter((h) => h.status !== 'revoked' && h.id !== source));
@@ -367,6 +369,7 @@
       {#if !wouldIds.length}<Alert tone="warning" compact message="No host would change. Go back to adjust the hosts or the items." />{/if}
     {:else if step === 'confirm'}
       <p class="lead">Copy {picked.length} {picked.length === 1 ? noun : nouns} from {sourceName} to <strong>{phrase}</strong>. Hosts that failed or were skipped in the dry run are left out.{enforcingCount ? ` ${enforcingCount} of them kill processes.` : ''}</p>
+      {#each sudoNotes as note (note)}<Alert tone="warning" compact message={note} />{/each}
       {#if typedTier}
         <label class="typed-label" for={`${uid}-typed`}>Type <strong>{phrase}</strong> to confirm</label>
         <input id={`${uid}-typed`} class="typed" type="text" bind:value={typed} autocomplete="off" spellcheck="false" onkeydown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void apply(); } }} />
@@ -409,7 +412,7 @@
   .typed {
     box-sizing: border-box;
     width: 100%;
-    min-height: 36px;
+    min-height: max(36px, var(--tap-min));
     padding: var(--sp-2) var(--sp-3);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius);

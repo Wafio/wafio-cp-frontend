@@ -38,7 +38,7 @@ export interface AppCache {
 
 export type EdgeRefusalCode =
   | '' | 'invalid' | 'root_missing' | 'root_not_directory' | 'root_unreadable' | 'root_forbidden'
-  | 'cache_dir_unusable' | 'disk_too_small' | 'memory_too_small' | 'unknown';
+  | 'cache_dir_unusable' | 'disk_too_small' | 'memory_too_small' | 'listen_refused' | 'unknown';
 
 /** What the agent reported about one part. `detail` came from the agent: show it as text, never as markup. */
 export interface AppEdgeFeatureState {

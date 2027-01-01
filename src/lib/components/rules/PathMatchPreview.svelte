@@ -13,14 +13,18 @@
   // (block / IP rules) matches when EITHER does; any other rule only when BOTH do.
   // caseInsensitive is the rule's effective setting: exact/prefix compare
   // lower-cased, regex gets the `i` flag (engine: (?i)).
+  import { fileEndingNote, unmatchableNote } from './path-pattern';
+
   interface Props {
     path: string;
     match: 'prefix' | 'exact' | 'regex';
     caseInsensitive?: boolean;
     restrictive?: boolean;
+    /** The rule asks the script that runs to match too. */
+    matchScript?: boolean;
   }
 
-  let { path, match, caseInsensitive = false, restrictive = false }: Props = $props();
+  let { path, match, caseInsensitive = false, restrictive = false, matchScript = false }: Props = $props();
 
   const uid = $props.id();
 
@@ -135,14 +139,8 @@
     return cleanedUri !== typed ? cleanedUri : '';
   });
 
-  // Patterns the engine can never match as written (exact / prefix only).
-  const patternNote = $derived.by(() => {
-    const pattern = path.trim();
-    if (match === 'regex' || !pattern) return '';
-    if (!pattern.startsWith('/')) return 'Requests are matched as absolute paths. Start the pattern with /.';
-    if (pattern.includes(';')) return 'Path parameters (;…) are stripped from requests before matching. Drop them from the pattern.';
-    return '';
-  });
+  const patternNote = $derived(unmatchableNote(path, match));
+  const endingNote = $derived(fileEndingNote(path, match, restrictive, matchScript));
 </script>
 
 <div class="pmp">
@@ -170,7 +168,7 @@
     </div>
     {/if}
   </div>
-  <p class="pmp-note" id="{uid}-hint">Type a URL your app receives to see whether this rule applies to it. Preview only: nothing is sent or saved.</p>
+  <p class="pmp-note" id="{uid}-hint">Type a URL your app receives to see whether this rule path matches it. The preview tests this rule path alone: a more specific one may decide the request. Nothing is sent or saved.</p>
   {#if normalizedNote}
     <p class="pmp-normalized">Matched as <code>{normalizedNote}</code></p>
   {/if}
@@ -182,6 +180,9 @@
   {/if}
   {#if patternNote}
     <p class="pmp-note pmp-warn">{patternNote}</p>
+  {/if}
+  {#if endingNote}
+    <p class="pmp-note pmp-warn">{endingNote}</p>
   {/if}
   {#if match === 'regex'}
     <p class="pmp-note">The engine matches with RE2. This preview uses JS regex, so rare patterns may behave differently.</p>

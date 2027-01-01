@@ -57,6 +57,7 @@
   import { toast } from '#lib/stores/toast.js';
   import { getProjectContext } from '#lib/project-context.svelte.js';
   import OverviewEvidence from '#lib/components/OverviewEvidence.svelte';
+  import ProgramPath from '#lib/components/runtime/ProgramPath.svelte';
   import OverviewSetup from '#lib/components/OverviewSetup.svelte';
   import { DateTime, InlineError } from '#lib/components/ui/index.js';
   import PageHeader from '#lib/components/ui/PageHeader.svelte';
@@ -838,7 +839,7 @@
               <tr>
                 <td><Badge tone={severityTone(evt.severity_name)}>{evt.severity_name}</Badge></td>
                 <td>{evt.event_name}</td>
-                <td><code>{evt.comm}</code> <span class="entity-meta">pid {evt.pid}</span></td>
+                <td><code>{evt.comm}</code> <span class="entity-meta">pid {evt.pid}</span>{#if evt.exe_path}<ProgramPath path={evt.exe_path} onHost={evt.exe_on_host} />{/if}</td>
                 <td><code class="clip" title={evt.filename ?? evt.addr ?? ''}>{evt.filename ?? evt.addr ?? 'n/a'}</code></td>
                 <td>{#if evt.action_name}<Badge tone={enforcementTone(evt.action_name)}>{evt.action_name}</Badge>{:else}n/a{/if}</td>
                 <td class="nowrap"><DateTime value={evt.timestamp} seconds /></td>

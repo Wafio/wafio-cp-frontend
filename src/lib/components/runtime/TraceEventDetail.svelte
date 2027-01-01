@@ -83,6 +83,17 @@
     <h3>Process</h3>
     <dl>
       <dt>Process</dt><dd><code>{event.comm || 'n/a'}</code></dd>
+      <dt>Program path</dt>
+      <dd>
+        {#if event.exe_path}
+          <code class="wrap">{event.exe_path}</code>
+          {#if !event.exe_on_host}<p class="note">Not confirmed on the host: the program runs in a container or a sandboxed service, its file was deleted or replaced, or users other than root can change it.</p>{/if}
+        {:else if entry}
+          <span class="muted">No path: enforcement actions are recorded without it.</span>
+        {:else}
+          <span class="muted">No path: the agent on this host is older, or the process was gone before the agent could read it.</span>
+        {/if}
+      </dd>
       <dt>PID</dt><dd>{event.pid}</dd>
       <dt>Thread ID</dt><dd>{event.tid ?? 'n/a'}</dd>
       <dt>Parent PID</dt><dd>{event.ppid ?? 'n/a'}</dd>

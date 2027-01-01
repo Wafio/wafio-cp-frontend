@@ -8,7 +8,7 @@
 .fw-textarea {
   box-sizing: border-box;
   max-width: 100%;
-  min-height: 36px;
+  min-height: max(36px, var(--tap-min));
   padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
@@ -61,7 +61,7 @@
   align-items: center;
   gap: var(--sp-1);
   padding: var(--sp-1) var(--sp-3);
-  min-height: 32px;
+  min-height: max(32px, var(--tap-min));
   font-size: var(--fs-sm);
   color: var(--text-secondary);
   cursor: pointer;

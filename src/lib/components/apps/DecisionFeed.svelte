@@ -1,7 +1,7 @@
 <!--
   DecisionFeed: stored WAF decisions of one application, newest first, with
   the filters in the URL (the page owns them through `filter` /
-  `onfilterchange`), a column chooser (8 of 13 columns by default: country and attack categories
+  `onfilterchange`), a column chooser (8 of 14 columns by default: country and attack categories
   included; the response status is optional), a
   keyboard-operable detail drawer, cursor paging inside the page's time range
   (from_ts/to_ts, next_cursor, total capped at 10,000), and live
@@ -29,11 +29,13 @@
     emptyDecisionsText,
     firstCursorPage,
     formatDecisionTotal,
+    isRequestID,
     mergeNewer,
     newerReadFrom,
     newerReadWindow,
     nextCursorPage,
     prevCursorPage,
+    REQUEST_ID_HINT,
     type CursorPages,
   } from './decision-paging';
   import { actionTone, strengthTone } from '#lib/tone.js';
@@ -48,7 +50,7 @@
     type FeedFilter,
   } from '#lib/waf-live.js';
   import DecisionDrawer from './DecisionDrawer.svelte';
-  import { METHOD_OPTIONS, actionLabel, analyzeMethodLabel, categoryOptions, enginesLogOnlyOf, enginesLogOnlyText, enginesOffOf, enginesOffText, statusLabel, strengthLabel } from './decision-format';
+  import { METHOD_OPTIONS, actionLabel, analyzeMethodLabel, botSignText, categoryOptions, enginesLogOnlyOf, enginesLogOnlyText, enginesOffOf, enginesOffText, statusLabel, strengthLabel } from './decision-format';
 
   let {
     projectId,
@@ -83,7 +85,7 @@
   /** How long a row that arrived live stays highlighted. */
   const FRESH_MS = 10_000;
 
-  type ColumnKey = 'time' | 'action' | 'method' | 'uri' | 'client' | 'strength' | 'host' | 'country' | 'detection' | 'payload' | 'categories' | 'latency' | 'status';
+  type ColumnKey = 'time' | 'action' | 'method' | 'uri' | 'client' | 'strength' | 'host' | 'country' | 'detection' | 'payload' | 'categories' | 'latency' | 'status' | 'bot';
   const ALL_COLUMNS: { key: ColumnKey; label: string; fixed?: boolean }[] = [
     { key: 'time', label: 'Time', fixed: true },
     { key: 'action', label: 'Action', fixed: true },
@@ -93,6 +95,7 @@
     { key: 'country', label: 'Country' },
     { key: 'categories', label: 'Categories' },
     { key: 'strength', label: 'Strength' },
+    { key: 'bot', label: 'Bot score' },
     { key: 'host', label: 'Host' },
     { key: 'detection', label: 'Detection method' },
     { key: 'payload', label: 'Payload' },
@@ -129,9 +132,10 @@
     }
   }
 
-  const ALIGN: Partial<Record<ColumnKey, 'right'>> = { latency: 'right' };
+  const ALIGN: Partial<Record<ColumnKey, 'right'>> = { latency: 'right', bot: 'right' };
   const columns: DataTableColumn<WAFDecisionRow>[] = $derived(
-    ALL_COLUMNS.filter((c) => visible.includes(c.key)).map((c) => ({
+    // A filter from the Bad bots card shows the score whether the column is chosen or not.
+    ALL_COLUMNS.filter((c) => visible.includes(c.key) || (c.key === 'bot' && Boolean(f.bot || f.sign))).map((c) => ({
       key: c.key,
       label: c.label,
       align: ALIGN[c.key],
@@ -139,6 +143,7 @@
       class: `col-${c.key}`,
     })),
   );
+  const added = $derived(columns.some((c) => !(DEFAULT_COLUMNS as string[]).includes(c.key)));
 
   let live = $state(true);
   let streamState = $state<SSEConnectionState | 'off'>('off');
@@ -153,6 +158,7 @@
   let pages = $state<CursorPages>(firstCursorPage());
   let nextCursor = $state<string | null>(null);
   let ipError = $state('');
+  let requestError = $state('');
   let loading = $state(true);
   let error = $state('');
   let loadedAt = $state<number | null>(null);
@@ -161,8 +167,29 @@
   let epoch = 0;
 
   const f = $derived(normalizeFeedFilter(filter));
-  const filterKey = $derived(`${projectId}|${appId}|${f.action}|${f.source}|${f.q}|${f.method}|${f.category}|${f.ip}|${range}`);
+  const filterKey = $derived(`${projectId}|${appId}|${f.action}|${f.source}|${f.q}|${f.method}|${f.category}|${f.ip}|${f.requestId}|${f.bot}|${f.sign}|${f.signedIn}|${range}`);
   const pageOffset = $derived(pages.index * PAGE_SIZE);
+
+  const filterQuery = (c: FeedFilter) => ({
+    action: c.action || undefined,
+    source: c.source || undefined,
+    ip: c.ip || undefined,
+    q: c.q || undefined,
+    method: c.method || undefined,
+    category: c.category || undefined,
+    request_id: c.requestId || undefined,
+    bot: c.bot || undefined,
+    sign: c.sign || undefined,
+    signed_in: c.signedIn || undefined,
+  });
+
+  function refuseInput() {
+    loading = false;
+    rows = [];
+    total = 0;
+    totalCapped = false;
+    nextCursor = null;
+  }
 
   async function load() {
     const my = ++epoch;
@@ -170,28 +197,20 @@
     const app = appId;
     const current = f;
     const cursor = currentCursor(pages);
-    if (current.ip && !isIP(current.ip)) {
-      // Not worth a round trip: the server would answer 400 WAF_DECISIONS_BAD_IP.
-      ipError = decisionsErrorMessage({ error: '', code: 'WAF_DECISIONS_BAD_IP' });
-      loading = false;
-      rows = [];
-      total = 0;
-      totalCapped = false;
-      nextCursor = null;
+    // Not worth a round trip: the server would answer 400 (WAF_DECISIONS_BAD_IP, WAF_DECISIONS_BAD_REQUEST_ID).
+    ipError = current.ip && !isIP(current.ip) ? decisionsErrorMessage({ error: '', code: 'WAF_DECISIONS_BAD_IP' }) : '';
+    requestError = current.requestId && !isRequestID(current.requestId) ? REQUEST_ID_HINT : '';
+    if (ipError || requestError) {
+      refuseInput();
       return;
     }
-    ipError = '';
     loading = true;
     newerMissed = false;
     const result = await getAppWAFDecisions(project, app, {
-      ...decisionsWindow(range),
+      // Without a window the server looks back 30 days for a request ID.
+      ...(current.requestId ? {} : decisionsWindow(range)),
+      ...filterQuery(current),
       cursor,
-      action: current.action || undefined,
-      source: current.source || undefined,
-      ip: current.ip || undefined,
-      q: current.q || undefined,
-      method: current.method || undefined,
-      category: current.category || undefined,
       limit: PAGE_SIZE,
     });
     if (my !== epoch) return;
@@ -212,6 +231,12 @@
         return;
       }
       error = decisionsErrorMessage(result.error);
+      return;
+    }
+    // An older control plane ignores request_id and answers with every decision.
+    if (current.requestId && result.data?.decisions.some((row) => row.request_id !== current.requestId)) {
+      error = 'This control plane cannot search by request ID. Update the control plane.';
+      refuseInput();
       return;
     }
     error = '';
@@ -278,15 +303,11 @@
   async function loadNewer() {
     const my = epoch;
     const current = f;
-    if (current.ip && !isIP(current.ip)) return;
+    // A request ID names one past request.
+    if (current.requestId || (current.ip && !isIP(current.ip))) return;
     const result = await getAppWAFDecisions(projectId, appId, {
       from_ts: newerReadWindow(newerReadFrom(seenTo, rows[0]), decisionsWindow(range).from_ts),
-      action: current.action || undefined,
-      source: current.source || undefined,
-      ip: current.ip || undefined,
-      q: current.q || undefined,
-      method: current.method || undefined,
-      category: current.category || undefined,
+      ...filterQuery(current),
       limit: PAGE_SIZE,
     });
     if (my !== epoch || pages.index !== 0 || loading || result.error || !result.data) return;
@@ -434,6 +455,24 @@
     if (ip === f.ip) return;
     setFilter({ ip });
   }
+
+  let requestText = $state(untrack(() => filter.requestId ?? ''));
+  $effect(() => {
+    const id = f.requestId;
+    untrack(() => {
+      if (id !== requestText.trim()) requestText = id;
+    });
+  });
+
+  function applyRequestID() {
+    const requestId = requestText.trim();
+    if (requestId === f.requestId) return;
+    if (!requestId) return setFilter({ requestId });
+    if (searchTimer) clearTimeout(searchTimer);
+    searchText = '';
+    ipText = '';
+    onfilterchange(normalizeFeedFilter({ requestId }));
+  }
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   $effect(() => {
     // The URL is the source of truth (Back, deep links).
@@ -446,8 +485,9 @@
     if (searchTimer) clearTimeout(searchTimer);
   });
 
+  // Choosing another filter ends a search by request ID.
   function setFilter(patch: Partial<FeedFilter>) {
-    onfilterchange(normalizeFeedFilter({ ...f, ...patch }));
+    onfilterchange(normalizeFeedFilter({ ...f, requestId: '', ...patch }));
   }
 
   function onSearch(text: string) {
@@ -460,12 +500,32 @@
     if (searchTimer) clearTimeout(searchTimer);
     searchText = '';
     ipText = '';
+    requestText = '';
     onfilterchange({ ...EMPTY_FEED_FILTER });
   }
 
   const categories = $derived(categoryOptions(rows.flatMap((r) => r.categories ?? []), f.category ? [f.category] : []));
   const active = $derived(feedFilterActive(f));
-  const emptyText = $derived(emptyDecisionsText(range, { filtered: active, anyStored }));
+  const emptyText = $derived(
+    requestError
+      ? { title: 'Nothing was searched', message: REQUEST_ID_HINT }
+      : f.requestId
+        ? { title: 'No decision with this request ID', message: 'No decision of this application from the last 30 days has it.' }
+        : emptyDecisionsText(range, { filtered: active, anyStored }),
+  );
+  const BOT_FILTER_TEXT = {
+    blocked: 'blocked, or would have been',
+    would_be_blocked: 'score of 100 or more, not refused',
+    checked: 'given the browser check',
+    refused_by_check: 'refused by the browser check, or would have been',
+    not_shown: 'could not show the browser check',
+  };
+  /** The filters that come from the Bad bots card and have no control of their own. */
+  const botFilterText = $derived(
+    [f.bot && BOT_FILTER_TEXT[f.bot], f.sign && `sign "${botSignText(f.sign)}"`, f.signedIn && (f.signedIn === 'true' ? 'signed in' : 'not signed in')]
+      .filter(Boolean)
+      .join('; '),
+  );
 
   let selected = $state<WAFDecisionRow | null>(null);
 
@@ -484,7 +544,7 @@
   <header class="feed-head">
     <div>
       <h2 id="decision-feed-title">Decisions</h2>
-      <p class="feed-sub">Stored decisions of the {timeRangeLabel(range).toLowerCase()}, newest first. The range is shared with Monitoring.</p>
+      <p class="feed-sub">{#if f.requestId}Searching the last 30 days for one request ID.{:else}Stored decisions of the {timeRangeLabel(range).toLowerCase()}, newest first. The range is shared with Monitoring.{/if}</p>
     </div>
     <div class="feed-live">
       <TimeRangePicker value={range} onchange={onrangechange} label="Decision time range" />
@@ -534,6 +594,22 @@
         onkeydown={(event) => { if (event.key === 'Enter') applyIP(); }}
       />
     </div>
+    <div class="feed-ip">
+      <label class="sr-only" for="decision-request-id">Request ID</label>
+      <input
+        id="decision-request-id"
+        type="text"
+        placeholder="Request ID"
+        maxlength="32"
+        autocomplete="off"
+        spellcheck="false"
+        bind:value={requestText}
+        aria-invalid={requestError ? 'true' : undefined}
+        aria-describedby={requestError ? 'decision-request-error' : undefined}
+        onchange={applyRequestID}
+        onkeydown={(event) => { if (event.key === 'Enter') applyRequestID(); }}
+      />
+    </div>
     <label class="sr-only" for="decision-source">Source</label>
     <Select id="decision-source" class="feed-select" options={FEED_SOURCES} value={f.source} onchange={(source) => setFilter({ source })} />
     <label class="sr-only" for="decision-method">HTTP method</label>
@@ -560,12 +636,19 @@
   {#if ipError}
     <InlineError id="decision-ip-error" message={ipError} />
   {/if}
+  {#if requestError}
+    <InlineError id="decision-request-error" message={requestError} />
+  {/if}
+  {#if botFilterText}
+    <p class="feed-bot">Bad bot filter: {botFilterText}. <Button variant="ghost" size="sm" onclick={() => setFilter({ bot: '', sign: '', signedIn: '' })}>Remove this filter</Button></p>
+  {/if}
 
   <DataTable
     {rows}
     {columns}
     {rowKey}
     caption="Application decisions"
+    stack
     manualSort
     {loading}
     error={error || null}
@@ -592,7 +675,7 @@
       {:else if column.key === 'method'}
         <span class="mono">{row.method}</span>{#if isWSDecision(row)}<span class="ws" title={`WebSocket (${row.match_source || 'ws'})`}> WS</span>{/if}
       {:else if column.key === 'uri'}
-        <code class="uri" title={row.uri}>{truncate(row.uri, 72)}</code>
+        <code class={['uri', added && 'floor']} title={row.uri}>{truncate(row.uri, 72)}</code>
       {:else if column.key === 'client'}
         <span class="mono">{row.remote_addr || 'n/a'}</span>
       {:else if column.key === 'strength'}
@@ -608,9 +691,11 @@
       {:else if column.key === 'payload'}
         {row.payload_type || row.content_type || 'n/a'}
       {:else if column.key === 'categories'}
-        {#if row.categories?.length}<span class="tags">{#each row.categories as category (category)}<Badge tone="neutral">{category}</Badge>{/each}</span>{:else if row.analyze_method === 'custom_rule'}{analyzeMethodLabel(row.analyze_method)}{:else}n/a{/if}
+        {#if row.categories?.length}<span class={['tags', added && 'floor']}>{#each row.categories as category (category)}<Badge tone="neutral">{category}</Badge>{/each}</span>{:else if row.analyze_method === 'custom_rule'}{analyzeMethodLabel(row.analyze_method)}{:else}n/a{/if}
       {:else if column.key === 'latency'}
         <span class="mono">{formatDuration(row.latency_us, 'us')}</span>
+      {:else if column.key === 'bot'}
+        <span class="mono">{row.bot_score ?? 'n/a'}</span>
       {:else if column.key === 'status'}
         {#if statusLabel(row.status) === 'Not recorded'}<span class="status-none">Not recorded</span>{:else}<span class="mono">{statusLabel(row.status)}</span>{/if}
       {/if}
@@ -688,11 +773,20 @@
 
   .mono { font-family: var(--font-mono); font-size: var(--fs-sm); }
   .uri { font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-primary); overflow-wrap: anywhere; }
+  /* With added columns, or below a desktop width, the table scrolls in its frame before the URI shrinks to slivers. */
+  .uri.floor { display: inline-block; min-width: 10rem; }
+  .tags.floor :global(.badge) { white-space: nowrap; }
+  @media (max-width: 1199px) {
+    .uri { display: inline-block; min-width: 10rem; }
+    .tags :global(.badge) { white-space: nowrap; }
+  }
   .ws { font-size: var(--fs-xs); color: var(--text-muted); }
   .engines-off, .status-none { font-size: var(--fs-xs); color: var(--text-muted); }
   .log-only { display: block; margin-top: calc(var(--sp-1) / 2); font-size: var(--fs-xs); color: var(--text-muted); white-space: normal; max-width: 14rem; }
   .tags { display: inline-flex; flex-wrap: wrap; gap: var(--sp-1); }
   .feed-updated { font-size: var(--fs-xs); color: var(--text-muted); }
+  .feed-bot { margin: 0; font-size: var(--fs-sm); color: var(--text-secondary); }
+  @media (max-width: 640px) { .feed-bot :global(.btn) { min-height: 2.75rem; } }
   :global(.ui-dt-row.is-new) { background: var(--info-tint); }
 
   @media (max-width: 640px) {

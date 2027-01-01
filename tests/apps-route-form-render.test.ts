@@ -142,7 +142,7 @@ describe('Keep large uploads in memory', () => {
   test('shows the stored value and states the trade', async () => {
     expect(tag(await draw({}))).toContain('aria-checked="false"');
     expect(tag(await draw({ body_spool: false }))).toContain('aria-checked="true"');
-    expect(await draw({})).toContain('twenty of 64 MiB take over 1 GiB');
+    expect(await draw({})).toContain('share 64 MiB of memory, and one that finds no room within 20 seconds gets 503');
   });
 
   test('says when the agent is older or has not reported, and nothing otherwise', async () => {
@@ -151,3 +151,78 @@ describe('Keep large uploads in memory', () => {
     for (const bodySpool of [true, undefined]) expect(await draw({}, { bodySpool })).not.toContain('WAF agent of this application');
   });
 });
+
+describe('Read JA4 and JA3 headers from any client', () => {
+  const draw = (stored: object, props: object = {}) => {
+    const initial = { ...emptyRouteForm(), proxy: proxyFormFrom(stored) };
+    return renderComponent(AppRouteForm, { initial, onsubmit: async () => null, ...props } as never);
+  };
+  const tag = (html: string) => /Read JA4 and JA3 headers from any client<\/label>[\s\S]*?(<button[^>]*role="switch"[^>]*>)/.exec(html)?.[1] ?? '';
+
+  const advice = 'a client can name its own fingerprint and pass the JA4 and JA3 lists';
+
+  test('stands after the trusted proxies, shows the stored value and names every header', async () => {
+    const html = await draw({});
+    expect(html.indexOf('Read JA4 and JA3 headers from any client')).toBeGreaterThan(html.indexOf('Trusted proxies'));
+    expect(tag(html)).toContain('aria-checked="true"');
+    expect(tag(await draw({ fingerprint_headers_any_peer: false }))).toContain('aria-checked="false"');
+    for (const header of ['CF-JA4-Hash', 'CF-JA4', 'X-JA4', 'X-JA4-Fingerprint', 'JA4', 'CF-JA3-Hash', 'X-JA3', 'X-JA3-Fingerprint', 'JA3']) {
+      expect(html).toContain(header);
+    }
+    expect(html).toContain('A proxy that sets only X-Real-IP passes on the client');
+  });
+
+  test('decides with forwarded headers trusted too, and advises turning it off while it is on', async () => {
+    for (const trust_forwarded of [true, false]) {
+      const on = await draw({ trust_forwarded });
+      expect(tag(on)).not.toContain('disabled');
+      expect(on).toContain(advice);
+      expect(await draw({ trust_forwarded, fingerprint_headers_any_peer: false })).not.toContain(advice);
+    }
+  });
+
+  test('says when the agent is older, while the switch is off', async () => {
+    const older = 'reads these headers from any client until it is upgraded';
+    for (const trust_forwarded of [true, false]) {
+      expect(await draw({ trust_forwarded, fingerprint_headers_any_peer: false }, { fingerprintHeaders: false })).toContain(older);
+      expect(await draw({ trust_forwarded }, { fingerprintHeaders: false })).not.toContain(older);
+    }
+  });
+});
+
+describe('Check the address of search engines', () => {
+  const draw = (stored: object, props: object = {}) => {
+    const initial = { ...emptyRouteForm(), proxy: proxyFormFrom(stored) };
+    return renderComponent(AppRouteForm, { initial, onsubmit: async () => null, ...props } as never);
+  };
+  const tag = (html: string) => /Check the address of search engines<\/label>[\s\S]*?(<button[^>]*role="switch"[^>]*>)/.exec(html)?.[1] ?? '';
+
+  test('shows the stored value, whatever the proxy trust, and names the CDN case', async () => {
+    const html = await draw({});
+    expect(tag(html)).toContain('aria-checked="false"');
+    for (const trust_forwarded of [true, false]) {
+      const on = tag(await draw({ verify_crawler_addresses: true, trust_forwarded }));
+      expect(on).toContain('aria-checked="true"');
+      expect(on).not.toContain('disabled');
+    }
+    expect(html).toContain('Each host name is checked on its own, once the application has had that crawler');
+    expect(html).toContain('with that host name in the last 7 days. Until then it passes by name on that host name.');
+    expect(html).toContain('turn on Trust X-Forwarded-For and X-Real-IP and list the proxy, so that the check sees');
+    expect(html).toContain("A proxy that is not listed has to pass on the visitor's Host");
+    expect(html).toContain('List a new proxy or CDN before you move the application behind it.');
+    // The section is closed at first, so its summary names the switches.
+    expect(html).toContain('JA4 and JA3 headers, search engine address check');
+  });
+
+  test('a new application starts with it on', async () => {
+    const html = await renderComponent(AppRouteForm, { initial: emptyRouteForm(), onsubmit: async () => null } as never);
+    expect(tag(html)).toContain('aria-checked="true"');
+  });
+
+  test('says when the agent is older, while the switch is on', async () => {
+    const older = 'lets search engines through by their User-Agent until it is upgraded';
+    expect(await draw({ verify_crawler_addresses: true }, { crawlerAddresses: false })).toContain(older);
+    expect(await draw({}, { crawlerAddresses: false })).not.toContain(older);
+  });
+});
+

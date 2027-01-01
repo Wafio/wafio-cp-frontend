@@ -306,3 +306,11 @@ export function formatDuration(value: number | string | null | undefined, unit: 
   if (hours > 0) return minutes ? `${hours}h ${minutes}m` : `${hours}h`;
   return seconds ? `${minutes}m ${seconds}s` : `${minutes}m`;
 }
+
+/** `text` with its middle cut out when it is longer than `max` characters; the end keeps more than the start. */
+export function middleCut(text: string, max = 32): string {
+  const chars = Array.from(text);
+  if (chars.length <= max) return text;
+  const tail = Math.ceil((max - 1) * 0.6);
+  return `${chars.slice(0, max - 1 - tail).join('')}…${chars.slice(-tail).join('')}`;
+}

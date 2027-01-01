@@ -12,9 +12,11 @@
     value: string[];
     label?: string;
     disabled?: boolean;
+    /** The engines picked skip named fields only: "All engines" is not offered. */
+    forFields?: boolean;
   }
 
-  let { value = $bindable(), label = 'Skip semantic engines', disabled = false }: Props = $props();
+  let { value = $bindable(), label = undefined, disabled = false, forFields = false }: Props = $props();
 
   const uid = $props.id();
   const all = $derived(value.includes('*'));
@@ -35,12 +37,16 @@
 </script>
 
 <fieldset class="se" {disabled} aria-describedby="{uid}-hint">
-  <legend class="se-label">{label}</legend>
+  <legend class="se-label">{label ?? (forFields ? 'Engines that skip these fields' : 'Skip semantic engines')}</legend>
   <p class="se-hint" id="{uid}-hint">
-    {value.length === 0 ? 'Every semantic engine runs.' : all ? SKIP_ALL_ENGINES_TEXT : `${value.length} of ${SEMANTIC_ENGINES.length} engines skipped.`}
+    {#if forFields}
+      {value.length === 0 ? 'Pick at least one engine.' : `${value.length} of ${SEMANTIC_ENGINES.length} engines skip these fields.`}
+    {:else}
+      {value.length === 0 ? 'Every semantic engine runs.' : all ? SKIP_ALL_ENGINES_TEXT : `${value.length} of ${SEMANTIC_ENGINES.length} engines skipped.`}
+    {/if}
   </p>
   <div class="se-grid">
-    <button type="button" class="se-toggle se-all" aria-pressed={all} onclick={() => toggle('*')}>All engines</button>
+    {#if !forFields}<button type="button" class="se-toggle se-all" aria-pressed={all} onclick={() => toggle('*')}>All engines</button>{/if}
     {#each SEMANTIC_ENGINES as engine (engine)}
       <button
         type="button"

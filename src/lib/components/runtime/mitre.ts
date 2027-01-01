@@ -4,8 +4,8 @@
  * SERVER_MITRE_BY_EVENT mirrors `mitreByEvent` in
  * internal/application/mitre_events.go of wafio-cp-backend, which the control plane
  * uses to group high/critical events into incidents (technique × process).
- * Keep the two in sync: the "suppress from incident" prefill reverses this
- * map to find the event names behind an incident's technique.
+ * Keep the two in sync: the known-program prefill reverses this map to find
+ * the event names behind an incident's technique.
  *
  * MITRE_BY_EVENT_TYPE adds a few UI-only mappings used for policy MITRE
  * auto-fill and the heuristic tactic facet. They never create incidents.
@@ -55,6 +55,51 @@ const UI_ONLY_MITRE: Readonly<Record<string, MitreMapping>> = {
 };
 
 export const MITRE_BY_EVENT_TYPE: Readonly<Record<string, MitreMapping>> = { ...SERVER_MITRE_BY_EVENT, ...UI_ONLY_MITRE };
+
+/** The technique of the host agent's own reports of events it lost or skipped; no program is behind it. */
+export const LOST_EVENTS_TECHNIQUE = 'T1562.006';
+
+/**
+ * What the events behind an incident's technique did, in plain words, to follow "A program". An event is
+ * recorded when the program makes the call and many calls fail, hence "tried to".
+ */
+const BEHAVIOUR: Readonly<Record<string, string>> = {
+  T1059: 'tried to run commands',
+  T1543: 'tried to start new processes or threads',
+  T1489: 'tried to send signals to processes',
+  T1083: 'tried to open sensitive files',
+  T1485: 'tried to delete files',
+  'T1222.002': 'tried to rename files or change their permissions or owner',
+  T1071: 'tried to open network connections or raw sockets',
+  T1571: 'tried to open a network port',
+  'T1548.001': 'tried to switch user or group',
+  'T1055.008': 'tried to attach to or change other processes',
+  T1611: 'tried to mount or unmount file systems',
+  'T1547.006': 'tried to load kernel modules',
+};
+
+/** The behaviour of a technique; an incident without one, or with one added later, says only that. */
+export function behaviourOf(technique: string | null | undefined): string {
+  return BEHAVIOUR[(technique ?? '').trim()] ?? 'did something that needs review';
+}
+
+/** A correlation chain opened the incident: the control plane names the chain in the sample only. */
+export function fromCorrelationChain(incident: { sample_description?: string }): boolean {
+  return (incident.sample_description ?? '').includes(' [correlation:');
+}
+
+/** The queue's line for one incident. */
+export function incidentBehaviour(incident: { technique_id?: string; sample_description?: string }): string {
+  if (fromCorrelationChain(incident)) return 'Matched a correlation chain';
+  if (incident.technique_id === LOST_EVENTS_TECHNIQUE) return 'Runtime events were not recorded';
+  const text = behaviourOf(incident.technique_id);
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** The small ATT&CK line under a behaviour. */
+export function mitreLabel(technique: string | null | undefined, tactic: string | null | undefined): string {
+  return technique || tactic ? ['MITRE', technique, tactic].filter(Boolean).join(' ') : 'No MITRE technique';
+}
 
 const key = (name: string | null | undefined) => (name ?? '').trim().toLowerCase();
 

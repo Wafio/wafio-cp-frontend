@@ -11,18 +11,17 @@
   import { untrack } from 'svelte';
   import { page } from '$app/state';
   import { base } from '#lib/paths.js';
-  import { deleteProjectAgent, listAgentRoutes, listFleetAgents, registerFleetAgent, type FleetAgent } from '#lib/api.js';
+  import { listAgentRoutes, listFleetAgents, registerFleetAgent, type FleetAgent } from '#lib/api.js';
   import { createProjectEventStream, type SSEConnectionState } from '#lib/sse.js';
   import { getProjectContext } from '#lib/project-context.svelte.js';
   import { formatDateTime, formatNumber, formatVersion } from '#lib/format.js';
   import { toast } from '#lib/stores/toast.js';
   import { mergeAgentStatus, parseAgentStatusList } from '#lib/waf-live.js';
-  import { formatLatencyMs, healthNeedsAttention, healthReported, latencyGapText, latencyOverBudget, wafHealthItems } from '#lib/waf-health.js';
+  import { bundleOverLimitText, formatLatencyMs, healthNeedsAttention, healthReported, latencyGapText, latencyOverBudget, wafHealthItems } from '#lib/waf-health.js';
   import {
     Alert,
     Badge,
     Button,
-    ConfirmModal,
     DataTable,
     DateTime,
     Field,
@@ -35,8 +34,9 @@
     type KpiItem,
     type StatusKind,
   } from '#lib/components/ui/index.js';
-  import { agentDeleteError, isAgentOnlineRefusal, validateAgentName, wafAgentInstall } from '#lib/components/apps/inventory.js';
+  import { validateAgentName, wafAgentInstall } from '#lib/components/apps/inventory.js';
   import { REMOVED_AGENT_TEXT } from '#lib/components/apps/tls.js';
+  import AgentDelete from '#lib/components/apps/AgentDelete.svelte';
 
   const ctx = getProjectContext();
   const projectId = $derived(page.params.id ?? '');
@@ -178,31 +178,7 @@
     }
   }
 
-  // Delete (typed confirmation; forced retry for an online agent)
   let removing = $state<FleetAgent | null>(null);
-  let forcing = $state<{ agent: FleetAgent; message: string; hint: string } | null>(null);
-  let deleting = $state(false);
-
-  async function remove(force: boolean) {
-    const target = force ? forcing?.agent : removing;
-    if (!target || !ctx.canConfigure || deleting) return;
-    deleting = true;
-    const res = await deleteProjectAgent(projectId, target.id, { force });
-    deleting = false;
-    if (res.error) {
-      if (!force && isAgentOnlineRefusal(res.error)) {
-        removing = null;
-        forcing = { agent: target, message: res.error.error, hint: res.error.hint ?? '' };
-        return;
-      }
-      toast.error(agentDeleteError(res.error), 'Agent not deleted');
-      return;
-    }
-    removing = null;
-    forcing = null;
-    toast.success('Its applications are now unassigned; their configuration is kept and its decision history stays until data retention removes it.', `${target.name} deleted`);
-    await load();
-  }
 </script>
 
 <div class="page">
@@ -253,12 +229,13 @@
     {#snippet cell(a, column)}
       {#if column.key === 'name'}
         <a class="agent-link" href={`${base}/projects/${projectId}/waf/${a.id}`}>{a.name}</a>
+        {#if a.bundle_over_limit}<Badge tone="warning" title={bundleOverLimitText(a.bundle_over_limit)}>Settings too large</Badge>{/if}
         <small class="agent-id">{a.version ? `${formatVersion(a.version)} · ` : ''}{a.id}</small>
       {:else if column.key === 'host'}
         {#if a.host_id}
           <a class="agent-link" href={`${base}/projects/${projectId}/hosts/${a.host_id}`}>{a.hostname || 'Open host'}</a>
         {:else}
-          <span class="host-unlinked" title="This agent runs on no registered host (started without a host key).">Not linked</span>
+          <span class="host-unlinked" title="It has not connected with a host key, and no active host matches its hostname.">Not linked</span>
         {/if}
       {:else if column.key === 'status'}
         <StatusDot status={a.is_online ? 'online' : 'offline'} />
@@ -320,38 +297,24 @@
   {/snippet}
 </Modal>
 
-<ConfirmModal
-  open={removing !== null}
-  tone="danger"
-  title={`Delete ${removing?.name ?? 'agent'}?`}
-  confirmLabel="Delete agent"
-  requireText={removing?.name ?? ''}
-  loading={deleting}
-  onconfirm={() => void remove(false)}
-  onclose={() => (removing = null)}
+<AgentDelete
+  {projectId}
+  bind:agent={removing}
+  canConfigure={ctx.canConfigure}
+  deletedText="Its applications are now unassigned and their configuration is kept. Its decisions are no longer shown."
+  ondeleted={() => void load()}
 >
-  <div class="confirm-text">
-    <p>Removes the agent from this project; it no longer appears in the agent list. Its decision history stays available until it ages out under data retention (30 days). The applications it serves become unassigned and are no longer proxied or inspected until you assign them to another agent; their configuration and history are kept. A running agent must be stopped on its host first.</p>
+  {#snippet consequences()}
+    <p>The applications it serves become unassigned and are no longer proxied or inspected until you assign them to another agent. Their configuration is kept.</p>
+    <p>Its decisions disappear from the dashboard at once, on its applications' pages too, and stay stored until data retention removes them.</p>
+    <p>A running agent must be stopped on its host first.</p>
     <p>{REMOVED_AGENT_TEXT}</p>
-  </div>
-</ConfirmModal>
-
-<ConfirmModal
-  open={forcing !== null}
-  tone="danger"
-  title={`${forcing?.agent.name ?? 'The agent'} is online`}
-  confirmLabel="Delete anyway"
-  loading={deleting}
-  onconfirm={() => void remove(true)}
-  onclose={() => (forcing = null)}
->
-  <div class="confirm-text">
-    <p>{forcing?.message}</p>
-    {#if forcing?.hint}<p class="hint">{forcing.hint}</p>{/if}
-    <p>Deleting it anyway stops protection for its applications now; a running agent may register again when it reconnects.</p>
+  {/snippet}
+  {#snippet forced()}
+    <p>It still runs. Its applications lose their proxy and protection when it next reconnects or gets a configuration update. It may register again under its name, without applications.</p>
     <p>{REMOVED_AGENT_TEXT}</p>
-  </div>
-</ConfirmModal>
+  {/snippet}
+</AgentDelete>
 
 <style>
   .page { width: 100%; min-width: 0; box-sizing: border-box; padding: var(--page-top) var(--page-gutter) var(--sp-7); display: flex; flex-direction: column; gap: var(--sp-4); }
@@ -391,8 +354,5 @@
   .reg a { color: var(--accent); }
   .reg code { font-family: var(--font-mono); }
   .reg-command { margin: 0; padding: var(--sp-3); background: var(--bg-code); border: 1px solid var(--border); border-radius: var(--radius); font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-primary); overflow-x: auto; white-space: pre; }
-  .confirm-text { margin: 0; color: var(--text-secondary); line-height: 1.5; display: flex; flex-direction: column; gap: var(--sp-2); }
-  .confirm-text p { margin: 0; }
-  .hint { color: var(--text-muted); font-size: var(--fs-sm); }
   @media (max-width: 640px) { .register-row { flex-wrap: wrap; } }
 </style>

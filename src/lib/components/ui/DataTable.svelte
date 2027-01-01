@@ -15,6 +15,7 @@
   Selection (optional, set `onselectionchange`): a leading checkbox column;
   the header checkbox selects every row of `rows` (all client pages, i.e. the
   whole filtered set) and shows a mixed state when only some are selected.
+  `stack` makes each row a block where the table is narrow, so nothing scrolls sideways.
 -->
 <script lang="ts" generics="T">
   import type { Snippet } from 'svelte';
@@ -87,6 +88,8 @@
     onrowclick?: (row: T, index: number) => void;
     rowClass?: (row: T) => string | undefined;
     density?: 'normal' | 'compact';
+    /** Rows become blocks where the table is narrow. */
+    stack?: boolean;
     stickyHeader?: boolean;
     /** Scroll vertically inside the table (e.g. '480px') so the sticky header applies. */
     maxHeight?: string;
@@ -140,6 +143,7 @@
     onrowclick = undefined,
     rowClass = undefined,
     density = 'normal',
+    stack = false,
     stickyHeader = true,
     maxHeight = undefined,
     footer = undefined,
@@ -256,7 +260,7 @@
   }
 </script>
 
-<div class={['ui-dt', `density-${density}`, className]}>
+<div class={['ui-dt', `density-${density}`, stack && 'is-stack', className]}>
   {#if error && rows.length > 0}
     <div class="ui-dt-stale">
       <InlineError message={error} {onretry} />
@@ -271,15 +275,17 @@
         <tr>
           {#if selectable}
             <th scope="col" class="ui-dt-select-col">
-              <input
-                bind:this={headerBox}
-                type="checkbox"
-                class="ui-dt-check"
-                checked={allSelected}
-                disabled={allRowKeys.length === 0}
-                aria-label={`Select all ${allRowKeys.length} ${itemLabel ?? 'rows'}`}
-                onchange={toggleAllRows}
-              />
+              <label class="ui-dt-pick">
+                <input
+                  bind:this={headerBox}
+                  type="checkbox"
+                  class="ui-dt-check"
+                  checked={allSelected}
+                  disabled={allRowKeys.length === 0}
+                  aria-label={`Select all ${allRowKeys.length} ${itemLabel ?? 'rows'}`}
+                  onchange={toggleAllRows}
+                />
+              </label>
             </th>
           {/if}
           {#if expanded}<th scope="col" class="ui-dt-toggle-col"><span class="sr-only">Details</span></th>{/if}
@@ -339,13 +345,15 @@
             >
               {#if selectable}
                 <td class="ui-dt-select-col">
-                  <input
-                    type="checkbox"
-                    class="ui-dt-check"
-                    checked={selectedSet.has(rowKey(row))}
-                    aria-label={selectionLabel ? selectionLabel(row) : `Select row ${index + 1}`}
-                    onchange={() => toggleRowSelected(row)}
-                  />
+                  <label class="ui-dt-pick">
+                    <input
+                      type="checkbox"
+                      class="ui-dt-check"
+                      checked={selectedSet.has(rowKey(row))}
+                      aria-label={selectionLabel ? selectionLabel(row) : `Select row ${index + 1}`}
+                      onchange={() => toggleRowSelected(row)}
+                    />
+                  </label>
                 </td>
               {/if}
               {#if expanded}
@@ -370,7 +378,10 @@
                     {#if cell}{@render cell(row, column, index)}{:else}{display(rawValue(row, column))}{/if}
                   </th>
                 {:else}
-                  <td class={[column.class, column.align && `align-${column.align}`, column.nowrap && 'nowrap']}>
+                  <td
+                    class={[column.class, column.align && `align-${column.align}`, column.nowrap && 'nowrap']}
+                    data-label={stack && !column.hideLabel ? column.label : undefined}
+                  >
                     {#if cell}{@render cell(row, column, index)}{:else}{display(rawValue(row, column))}{/if}
                   </td>
                 {/if}
@@ -460,7 +471,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--sp-1);
-    min-height: 24px;
+    min-height: max(24px, var(--tap-min));
     padding: 0;
     border: 0;
     background: none;
@@ -478,15 +489,17 @@
 
   .ui-dt-toggle-col { width: 1%; padding-right: 0 !important; }
   .ui-dt-select-col { width: 1%; padding-right: 0 !important; }
-  .ui-dt-check { width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); cursor: pointer; }
+  .ui-dt-check { width: max(16px, var(--tap-box)); height: max(16px, var(--tap-box)); margin: 2px 0 0; accent-color: var(--accent); cursor: pointer; }
   .ui-dt-check:focus-visible { outline: var(--ring-width) solid var(--ring-color); outline-offset: 2px; }
+  /* The touch target of a row's checkbox on a phone. A table that draws its own box in a cell uses it too. */
+  :global(.ui-dt-pick) { display: inline-flex; align-items: center; justify-content: center; min-width: var(--tap-min); min-height: var(--tap-min); }
   .ui-dt-row.is-selected { background: var(--accent-soft); }
   .ui-dt-toggle {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 24px;
-    height: 24px;
+    width: max(24px, var(--tap-min));
+    height: max(24px, var(--tap-min));
     padding: 0;
     border: 0;
     border-radius: var(--radius);
@@ -520,4 +533,20 @@
   .ui-dt-footer-start { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-4); font-size: var(--fs-sm); color: var(--text-muted); min-width: 0; }
   .ui-dt-footer-start:empty { display: none; }
   .ui-dt-footer :global(.ui-pagination) { margin-left: auto; }
+
+  /* The header row keeps its sort buttons in sight; the other headings are for assistive technology and
+     each cell says what it is instead. */
+  .is-stack { container-type: inline-size; }
+  @container (max-width: 48rem) {
+    .ui-dt-table, .ui-dt-table > tbody, .ui-dt-table > thead, .ui-dt-table > tbody > tr > * { display: block; }
+    .ui-dt-table > thead > tr, .ui-dt-table > tbody > tr { display: flex; flex-wrap: wrap; align-items: center; }
+    .ui-dt-table > thead > tr > th:not([aria-sort]) { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+    .ui-dt-table > thead > tr > th[aria-sort] { position: static; width: auto !important; border-bottom: 0; }
+    .ui-dt-table > tbody > tr > * { box-sizing: border-box; flex: 0 0 100%; min-width: 0; padding-block: var(--sp-1); text-align: left !important; white-space: normal; }
+    .ui-dt-table > tbody > tr > .ui-dt-toggle-col, .ui-dt-table > tbody > tr > .ui-dt-select-col { flex: 0 0 auto; width: auto; }
+    /* The disclosure button shares its line with the first cell. */
+    .ui-dt-table > tbody > tr > .ui-dt-toggle-col + * { flex: 1 1 0; }
+    .ui-dt-table > tbody > tr > td[data-label]::before { content: attr(data-label) ': '; color: var(--text-muted); font-size: var(--fs-sm); }
+    .ui-dt-actions-inner { display: flex; flex-wrap: wrap; justify-content: flex-start; }
+  }
 </style>

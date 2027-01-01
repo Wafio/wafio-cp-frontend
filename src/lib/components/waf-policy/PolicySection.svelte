@@ -47,7 +47,7 @@
 <style>
   .wp-section {
     min-width: 0;
-    scroll-margin-top: calc(var(--header-height) + var(--sp-4));
+    scroll-margin-top: var(--sp-4);
     padding: var(--sp-5);
     background: var(--bg-card);
     border: 1px solid var(--border);

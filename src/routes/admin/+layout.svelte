@@ -18,6 +18,7 @@
   import { onMount } from 'svelte';
   import { auth, isAdmin } from '#lib/stores/auth.js';
   import Alert from '#lib/components/ui/Alert.svelte';
+  import ProxyTrustAlert from '#lib/components/ProxyTrustAlert.svelte';
   import { storageAlert } from '#lib/storage-alert.svelte.js';
   import { alertMessage, alertTone, alertVisible } from '#lib/storage-retention.js';
 
@@ -92,6 +93,7 @@
           </Alert>
         </div>
       {/if}
+      <div class="proxy-banner"><ProxyTrustAlert /></div>
       {@render children()}
     </main>
   </div>
@@ -169,6 +171,7 @@
   .nav-label { min-width: 0; }
   /* Same gutter as the pages below it. */
   .storage-banner { padding: var(--page-top, 32px) var(--page-gutter, 24px) 0; }
+  .proxy-banner:not(:empty) { padding: var(--page-top, 32px) var(--page-gutter, 24px) 0; }
   .main { min-width: 0; max-width: none; width: 100%; padding: 0; margin: 0; }
 
   @media (max-width: 820px) {

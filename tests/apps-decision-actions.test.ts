@@ -111,7 +111,7 @@ describe('tuning draft', () => {
     expect(scanner.skipSemantic).toEqual(['anomaly']);
   });
 
-  test('a decision prefills a skip of the engine it names, for the whole request', () => {
+  test('a decision that names no field prefills the engine it names and no field', () => {
     const draft = tuningDraftFromDecision(decision(), 'app-1');
     expect(draft).toEqual({
       app: 'app-1',
@@ -120,6 +120,10 @@ describe('tuning draft', () => {
       path: '/search',
       method: 'POST',
       skipSemantic: ['sql'],
+      fields: [],
+      from: decision().remote_addr,
+      host: decision().host,
+      signedIn: false,
     });
   });
 

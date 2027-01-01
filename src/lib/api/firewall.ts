@@ -522,6 +522,8 @@ export interface FirewallAnalytics {
   attack_origins: FirewallAnalyticsCountry[];
   peak_hours: number[];
   agents: FirewallAnalyticsAgent[];
+  /** When these figures were counted; absent from an older control plane. */
+  generated_at?: string;
 }
 
 export async function getFirewallDropsSummary(projectId: string, range = 'all', agentId?: string, hostId?: string, signal?: AbortSignal) {

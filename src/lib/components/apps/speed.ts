@@ -152,7 +152,7 @@ export function sameStaticFiles(form: StaticFilesForm, stored: AppStaticFiles): 
 
 // Confirm: serving a folder
 
-/** Switching on, a new folder, or answering Not found makes files public or stops the application's requests: one confirm first. */
+/** Switching on, a new folder, or answering Not found makes files public or keeps requests from the application: one confirm first. */
 export function staticRootNeedsConfirm(stored: AppStaticFiles, next: AppStaticFiles): boolean {
   if (!next.enabled) return false;
   return !stored.enabled || next.root !== stored.root || (next.missing === 'not_found' && stored.missing !== 'not_found');
@@ -162,7 +162,7 @@ export const staticRootConfirmTitle = (root: string): string => `Serve files fro
 
 export function staticRootConfirmText(missing: StaticMissing): string {
   const base = "Every file in this folder and the folders below it becomes public at the same path on this application's host names. Check that it holds no backups, exports or private uploads.";
-  return missing === 'not_found' ? `${base} Your application stops receiving requests.` : base;
+  return missing === 'not_found' ? `${base} Your application then receives only requests that ask for an upgrade, such as WebSocket.` : base;
 }
 
 // Texts of the tab

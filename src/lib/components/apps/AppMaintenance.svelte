@@ -493,7 +493,7 @@
                 label="Allowed IP addresses"
                 optional
                 error={shownErrors.allow_ips}
-                hint={`One IP address or CIDR range per line, up to ${MAINTENANCE_LIMITS.allowIps}. These visitors see the real site, still protected by the WAF.`}
+                hint={`One IP address or CIDR range per line, up to ${MAINTENANCE_LIMITS.allowIps}. These visitors see the real site, still protected by the WAF. Behind a proxy this needs Trust X-Forwarded-For and X-Real-IP (Routing, Proxy settings); without it every visitor has the address of the proxy.`}
               >
                 {#snippet children(c)}
                   <textarea {...c} class="mono" rows="3" spellcheck="false" autocomplete="off" placeholder={'203.0.113.7\n10.0.0.0/8'} bind:value={form.ips}></textarea>

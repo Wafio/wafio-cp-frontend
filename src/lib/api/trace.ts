@@ -32,6 +32,10 @@ export interface TraceEvent {
   severity: number;
   severity_name: string;
   comm: string;
+  /** Path of the program the process runs. */
+  exe_path?: string;
+  /** The program is the file at exe_path on the host, in the host's mount namespace, and only root can change it. */
+  exe_on_host?: boolean;
   filename?: string;
   args?: string;
   flags?: number;

@@ -454,6 +454,7 @@
           columns={enforcementColumns}
           rowKey={enforcementEntryKey}
           caption="Enforcement actions"
+          stack
           itemLabel="actions"
           density="compact"
           {loading}

@@ -33,9 +33,10 @@ export interface AgentRoute {
 /** Writable route fields (handlers/waf_agent.go agentRouteBody). */
 export type AgentRouteBody = Omit<AgentRoute, 'app_id' | 'body_limit_bytes' | 'proxy_warnings' | 'secrets_redacted' | 'proxy_header_values_set' | 'maintenance_enabled'>;
 
-export async function listAgentRoutes(projectId: string, agentId: string, page?: PageParams) {
+/** botNotices as on listApps. */
+export async function listAgentRoutes(projectId: string, agentId: string, page?: PageParams, botNotices = false) {
   return api<{ routes: AgentRoute[] } & PageMeta>(
-    withPage(`/api/projects/${projectId}/agents/${agentId}/routes`, page)
+    withPage(`/api/projects/${projectId}/agents/${agentId}/routes${botNotices ? '?bot_notices=true' : ''}`, page)
   );
 }
 
@@ -115,6 +116,8 @@ export async function revokeAgentMTLSCredential(projectId: string, credId: strin
 // Block window.
 export interface UnblockOperation {
  command_id:string; status: 'pending'|'applied'|'failed'|'timeout'|'superseded'; error?:string; expires_at:string;
+ /** The host firewall may go on dropping the client until the block ends. */
+ host_firewall?: boolean;
 }
 
 export interface BlockWindowEntry {

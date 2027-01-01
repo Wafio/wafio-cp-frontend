@@ -5,7 +5,7 @@ import { SEMANTIC_ENGINES as SKIP_SEMANTIC_ENGINES, SEMANTIC_ENGINE_LABELS, sema
 import { PATH_OVERRIDE_ENGINES, SEMANTIC_ENGINES } from '../src/lib/components/waf-policy/model';
 
 // The twenty keys of the agent (wafio-agent-waf:
-// crates/engine-rules/src/config.rs PATH_SEMANTIC_OVERRIDE_KEYS and custom_rules_validate.rs
+// crates/engine-rules/src/config/path_exception.rs PATH_SEMANTIC_OVERRIDE_KEYS and custom_rules_validate.rs
 // SEMANTIC_ENGINE_KEY_NAMES). The control plane has to accept the same names in skip_semantic.
 const SERVER_KEYS = [
   'sql', 'xss', 'cmd', 'php', 'python', 'lfi', 'ssrf', 'java', 'nosql', 'ssti',

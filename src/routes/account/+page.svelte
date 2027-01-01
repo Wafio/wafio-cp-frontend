@@ -49,6 +49,7 @@
   let disableMode = $state(false);
   let disableConfirm = $state(false);
   let enablePassword = $state('');
+  let disablePassword = $state('');
   let backupWarning = $state('');
 
   let logoutAllConfirm = $state(false);
@@ -78,6 +79,11 @@
     const scope = submitScope(event);
     profileError = '';
     profileMessage = '';
+    if (!name.trim()) {
+      profileError = 'Name is required.';
+      void focusFormError(scope);
+      return;
+    }
     saving = true;
     const res = await updateProfile(name.trim());
     saving = false;
@@ -206,13 +212,18 @@
     const scope = submitScope(event);
     totpError = '';
     totpMessage = '';
-    if (!/^\d{6}$/.test(totpCode.trim())) {
-      totpError = 'Enter the 6-digit code from your authenticator app.';
+    if (!totpCode.trim()) {
+      totpError = 'Enter a code from your authenticator app or a backup code.';
+      void focusFormError(scope);
+      return;
+    }
+    if (!disablePassword) {
+      totpError = 'Enter your current password.';
       void focusFormError(scope);
       return;
     }
     totpLoading = true;
-    const res = await disable2fa(totpCode.trim());
+    const res = await disable2fa(totpCode.trim(), disablePassword);
     totpLoading = false;
     if (res.error) {
       totpError = authErrorMessage(res.error, 'Invalid code.');
@@ -225,6 +236,7 @@
     totpMessage = 'Two-factor authentication is off.';
     toast.success(totpMessage);
     totpCode = '';
+    disablePassword = '';
     disableMode = false;
     backupCodes = [];
     backupRemaining = 0;
@@ -233,6 +245,7 @@
   function cancelDisable() {
     disableMode = false;
     totpCode = '';
+    disablePassword = '';
     totpError = '';
   }
 
@@ -322,7 +335,7 @@
         <div class="field">
           <label for="account-email">Email</label>
           <input id="account-email" type="email" value={email} readonly aria-describedby="account-email-hint" class="input readonly" />
-          <p class="hint" id="account-email-hint">Your sign-in address. An administrator can change it.</p>
+          <p class="hint" id="account-email-hint">Your sign-in address. It cannot be changed.</p>
         </div>
         <div class="field">
           <label for="account-name">Name</label>
@@ -366,7 +379,7 @@
 
         {#if backupCodes.length > 0}
           <div class="backup-panel">
-            <p><strong>Save these backup codes now.</strong> They are shown once. Each code signs you in once if you lose your authenticator.</p>
+            <p><strong>Save these backup codes now.</strong> They are shown once. Each code works once if you lose your authenticator: to sign in, or to turn two-factor authentication off and set up a new one.</p>
             {#if backupWarning}<Alert tone="warning" compact message={backupWarning} />{/if}
             <ul class="backup-list" aria-label="Backup codes">
               {#each backupCodes as code (code)}<li><code>{code}</code></li>{/each}
@@ -397,8 +410,13 @@
           {:else if disableMode}
             <form class="inline-form" onsubmit={submitDisable2FA}>
               <div class="field">
-                <label for="disable-code">Authenticator code</label>
-                <input id="disable-code" type="text" inputmode="numeric" bind:value={totpCode} class="input narrow" maxlength="6" autocomplete="one-time-code" />
+                <label for="disable-code">Authenticator or backup code</label>
+                <input id="disable-code" type="text" inputmode="text" bind:value={totpCode} class="input narrow" maxlength="14" autocomplete="one-time-code" aria-describedby="disable-code-hint" />
+                <p class="hint" id="disable-code-hint">The 6-digit code from your authenticator app, or one of your backup codes if you lost it.</p>
+              </div>
+              <div class="field">
+                <label for="disable-password">Current password</label>
+                <input id="disable-password" type="password" bind:value={disablePassword} class="input" autocomplete="current-password" />
               </div>
               <div class="actions start">
                 <Button type="submit" variant="danger" size="sm" loading={totpLoading} disabled={totpLoading}>Turn off two-factor authentication</Button>

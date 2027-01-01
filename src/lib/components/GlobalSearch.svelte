@@ -385,7 +385,7 @@
   .gs-field input::placeholder { color: var(--text-muted); }
   .gs-icon { color: var(--text-muted); display: flex; flex-shrink: 0; }
   .gs-hint { font-size: var(--fs-xs); color: var(--text-muted); border: 1px solid var(--border); border-radius: 4px; padding: 0 var(--sp-1); white-space: nowrap; font-family: inherit; }
-  .gs-clear { display: grid; place-items: center; width: 24px; height: 24px; background: none; border: none; color: var(--text-muted); cursor: pointer; border-radius: var(--radius); }
+  .gs-clear { display: grid; place-items: center; width: max(24px, var(--tap-min)); height: max(24px, var(--tap-min)); background: none; border: none; color: var(--text-muted); cursor: pointer; border-radius: var(--radius); }
   .gs-clear:hover { color: var(--text-primary); background: var(--bg-hover); }
   .gs-popup {
     position: absolute;

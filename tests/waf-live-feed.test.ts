@@ -20,6 +20,10 @@ describe('feed filter', () => {
       method: 'POST',
       category: 'SQLi',
       ip: '',
+      requestId: '',
+      bot: '',
+      sign: '',
+      signedIn: '',
     });
     expect(readFeedFilter('?action=nuke&source=ftp&method=get%20x')).toEqual({ ...EMPTY_FEED_FILTER });
     expect(readFeedFilter('?q=' + 'a'.repeat(400)).q.length).toBe(256);

@@ -16,6 +16,10 @@ export type FleetAgent = {
   version?: string;
   /** WAF agents: can run script rules; false = it reported no script engine, null or absent = unknown (an older control plane, an agent that never connected, a host agent). */
   script_rules?: boolean | null;
+  /** WAF agents whose settings are larger than they accept, in bytes: they get no changes. Absent otherwise. */
+  bundle_over_limit?: { size: number; limit: number };
+  /** WAF agents: the stored connection limit; null or absent = automatic. */
+  max_connections?: number | null;
   host_os?: string;
   host_os_version?: string;
   host_kernel?: string;
@@ -52,6 +56,7 @@ export type FleetAgent = {
   service_user?: string;
   host_info?: {
     siem_delivery?: unknown;
+    connection_limit?: unknown;
     hostname?: string;
     os?: string;
     os_version?: string;
@@ -137,6 +142,14 @@ export async function getAgentConnectInfo(projectId: string) {
 // No SSH setup endpoint: it dialled arbitrary hosts from the control plane with SSH credentials; agents are installed on the host.
 export async function getAgent(agentId: string) {
   return api<FleetAgent>(`/api/fleet/agents/${agentId}`);
+}
+
+/** PUT …/connection-limit; null = automatic. Project member or owner. */
+export async function setAgentConnectionLimit(projectId: string, agentId: string, maxConnections: number | null) {
+  return api<OkResponse & { max_connections: number | null; exceeds_memory: boolean; automatic: number | null }>(
+    `/api/projects/${encodeURIComponent(projectId)}/agents/${encodeURIComponent(agentId)}/connection-limit`,
+    { method: 'PUT', json: { max_connections: maxConnections } }
+  );
 }
 
 export interface AgentComponentInfo {

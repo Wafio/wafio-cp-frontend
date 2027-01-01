@@ -1,5 +1,5 @@
 <!--
-  ResponseEditor: native modal for the six custom response pages. Edits go
+  ResponseEditor: native modal for the custom response pages. Edits go
   straight into the policy draft (they are saved, reviewed and discarded with
   the policy), so closing never loses work. The code editor loads on first
   open; the preview is rebuilt shortly after typing stops.
@@ -8,18 +8,20 @@
   import { onDestroy, onMount, untrack } from 'svelte';
   import Modal from '#lib/components/ui/Modal.svelte';
   import Button from '#lib/components/ui/Button.svelte';
+  import Alert from '#lib/components/ui/Alert.svelte';
   import Tabs from '#lib/components/ui/Tabs.svelte';
   import { theme } from '#lib/stores/theme.js';
   import ChoiceGroup from './ChoiceGroup.svelte';
   import CodeEditor from './CodeEditor.svelte';
   import {
-    RESPONSE_PAGES,
     CONTENT_TYPES,
+    checkPageProblem,
     exampleTemplate,
     pageCustomized,
     pageFormat,
     pageMeta,
     previewDocument,
+    responsePages,
     PreviewScheduler,
     templateKey,
     type PreviewColors,
@@ -50,7 +52,7 @@
   const key = $derived(templateKey(page, format));
   const content = $derived(responses[key] ?? '');
 
-  const tabs = $derived(RESPONSE_PAGES.map((p) => ({ id: p.id, label: p.label, count: pageCustomized(responses, p.id) ? 'custom' : undefined })));
+  const tabs = $derived(responsePages(form).map((p) => ({ id: p.id, label: p.label, count: pageCustomized(form, p.id) ? 'custom' : undefined })));
   const FORMAT_OPTIONS: { value: ResponseFormat; label: string }[] = [
     { value: 'html', label: 'HTML' },
     { value: 'json', label: 'JSON' },
@@ -134,6 +136,10 @@
         <div class="wp-re-panel">
           <div class="wp-re-meta">
             <p class="wp-note">{current.purpose}</p>
+            {#if current.id === 'js' || current.id === 'click'}
+              {@const problem = checkPageProblem(content)}
+              {#if problem}<Alert tone="warning" compact>{problem}</Alert>{/if}
+            {/if}
             <p class="wp-note wp-muted">
               Tokens:
               {#each current.tokens as token, i (token)}<code class="wp-re-token">{token}</code>{i < current.tokens.length - 1 ? ' ' : ''}{/each}

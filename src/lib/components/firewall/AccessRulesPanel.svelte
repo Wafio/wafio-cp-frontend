@@ -278,7 +278,7 @@
   .rules-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-3); }
   .rules-filter { border: 0; margin: 0; padding: 0; min-width: 0; }
   .rules-actions { display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: var(--sp-2); margin-left: auto; min-width: 0; }
-  .rules-actions :global(.btn) { min-height: 36px; }
+  .rules-actions :global(.btn) { min-height: max(36px, var(--tap-min)); }
   .rules-search { flex: 1 1 140px; min-width: 96px; max-width: 260px; }
   .rules-desc, .rules-policy { margin: 0; font-size: var(--fs-xs); color: var(--text-muted); line-height: 1.5; }
   .rules-policy strong { color: var(--text-primary); font-weight: var(--fw-medium); }

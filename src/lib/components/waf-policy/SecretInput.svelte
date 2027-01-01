@@ -100,7 +100,7 @@
   .wp-secret-actions { display: flex; gap: var(--sp-1); flex-shrink: 0; }
   .wp-secret-btn {
     padding: var(--sp-1) var(--sp-3);
-    min-height: 2.25rem;
+    min-height: max(2.25rem, var(--tap-min));
     border: 1px solid var(--border-strong);
     border-radius: var(--radius);
     background: var(--bg-secondary);

@@ -4,9 +4,28 @@
  * demo values). Pure functions; the editor is ResponseEditor.svelte.
  */
 import type { ResponseFormat, ResponsesDraft } from './model';
+import type { WafPolicyForm } from './waf-policy-form.svelte';
 
 export type ResponsePage = 'js' | 'click' | 'iprep' | 'block' | 'policy' | 'geo';
-type TemplateKey = Exclude<keyof ResponsesDraft, 'formats'>;
+export type TemplateKey = Exclude<keyof ResponsesDraft, 'formats'>;
+
+/** The name of each template in the `challenge` block of the rules. */
+export const RULE_KEYS: Record<TemplateKey, string> = {
+  jsChallengeHtml: 'custom_js_challenge_html',
+  clickPuzzleHtml: 'custom_click_puzzle_html',
+  ipRepHtml: 'custom_ip_rep_block_html',
+  ipRepJson: 'custom_ip_rep_block_json',
+  ipRepXml: 'custom_ip_rep_block_xml',
+  wafBlockHtml: 'custom_block_html',
+  wafBlockJson: 'custom_waf_block_json',
+  wafBlockXml: 'custom_waf_block_xml',
+  policyBlockHtml: 'custom_policy_block_html',
+  policyBlockJson: 'custom_policy_block_json',
+  policyBlockXml: 'custom_policy_block_xml',
+  geoBlockHtml: 'custom_geo_block_html',
+  geoBlockJson: 'custom_geo_block_json',
+  geoBlockXml: 'custom_geo_block_xml'
+};
 type FormatKey = keyof ResponsesDraft['formats'];
 
 export interface ResponsePageMeta {
@@ -22,39 +41,48 @@ export interface ResponsePageMeta {
   format?: FormatKey;
 }
 
+/** Every block page and check page carries the ID of its request. */
+const REQUEST_ID = '{{WAFIO_REQUEST_ID}}';
+const INJECT = '{{WAFIO_INJECT}}';
+
 export const RESPONSE_PAGES: ResponsePageMeta[] = [
   {
-    id: 'js', label: 'JS challenge', htmlOnly: true, tokens: ['{{WAFIO_INJECT}}'],
-    purpose: 'Shown while the JS challenge or the adaptive challenge runs. Place {{WAFIO_INJECT}} where the form and script go.',
+    id: 'js', label: 'Browser check', htmlOnly: true, tokens: ['{{WAFIO_INJECT}}', REQUEST_ID],
+    purpose: 'Shown for the browser check, with or without its button. Place {{WAFIO_INJECT}} where the check and the button go.',
     fields: { html: 'jsChallengeHtml' }
   },
   {
-    id: 'click', label: 'Click puzzle', htmlOnly: true, tokens: ['{{WAFIO_INJECT}}'],
-    purpose: 'Shown for the click puzzle. Place {{WAFIO_INJECT}} where the grid goes; style it with --wafio-btn-bg, --wafio-btn-fg, --wafio-btn-hover-bg, --wafio-btn-radius, --wafio-btn-text, --wafio-sel-color, --wafio-cell-bg and --wafio-cell-radius.',
+    id: 'click', label: 'Click puzzle', htmlOnly: true, tokens: ['{{WAFIO_INJECT}}', REQUEST_ID],
+    purpose: 'Your own puzzle page: Browser check with a button puts the check and its button where the puzzle was. A WAF agent older than 2.4.0 still shows the puzzle in it, styled with --wafio-btn-bg, --wafio-btn-fg, --wafio-btn-hover-bg, --wafio-btn-radius, --wafio-btn-text, --wafio-sel-color, --wafio-cell-bg and --wafio-cell-radius.',
     fields: { html: 'clickPuzzleHtml' }
   },
   {
-    id: 'iprep', label: 'IP reputation block', htmlOnly: false, tokens: ['{{WAFIO_IP}}'], format: 'ipRep',
+    id: 'iprep', label: 'IP reputation block', htmlOnly: false, tokens: ['{{WAFIO_IP}}', REQUEST_ID], format: 'ipRep',
     purpose: 'Returned (403) when the client address is on a threat-intelligence blocklist.',
     fields: { html: 'ipRepHtml', json: 'ipRepJson', xml: 'ipRepXml' }
   },
   {
     id: 'block', label: 'WAF block', htmlOnly: false, format: 'waf',
-    tokens: ['{{WAFIO_SCORE}}', '{{WAFIO_CATEGORIES}}', '{{WAFIO_METHOD}}', '{{WAFIO_DETAIL}}', '{{WAFIO_CWE}}', '{{WAFIO_MESSAGE}}'],
+    tokens: ['{{WAFIO_SCORE}}', '{{WAFIO_CATEGORIES}}', '{{WAFIO_METHOD}}', '{{WAFIO_DETAIL}}', '{{WAFIO_CWE}}', '{{WAFIO_MESSAGE}}', REQUEST_ID],
     purpose: 'Returned (403) when the decision engine blocks a request.',
     fields: { html: 'wafBlockHtml', json: 'wafBlockJson', xml: 'wafBlockXml' }
   },
   {
-    id: 'policy', label: 'Block policy and flood', htmlOnly: false, tokens: ['{{WAFIO_MESSAGE}}'], format: 'policy',
-    purpose: 'Returned (403) while a client is in a temporary block window or over the HTTP flood limit.',
+    id: 'policy', label: 'Path rules, block policy and flood', htmlOnly: false, tokens: ['{{WAFIO_MESSAGE}}', REQUEST_ID], format: 'policy',
+    purpose: 'Returned while a client is in a temporary block window or over a request limit, for a path that is blocked or limited to other addresses, and for a request that breaks the HTTP rules.',
     fields: { html: 'policyBlockHtml', json: 'policyBlockJson', xml: 'policyBlockXml' }
   },
   {
-    id: 'geo', label: 'Geo block', htmlOnly: false, tokens: ['{{WAFIO_MESSAGE}}'], format: 'geo',
+    id: 'geo', label: 'Geo block', htmlOnly: false, tokens: ['{{WAFIO_MESSAGE}}', REQUEST_ID], format: 'geo',
     purpose: 'Returned (403) when access control rejects the client address or country.',
     fields: { html: 'geoBlockHtml', json: 'geoBlockJson', xml: 'geoBlockXml' }
   }
 ];
+
+/** The pages a policy offers: the puzzle page only while the draft or the saved policy holds one of the customer's own. */
+export function responsePages(form: Pick<WafPolicyForm, 'ownTemplate' | 'baseline'>): ResponsePageMeta[] {
+  return RESPONSE_PAGES.filter((page) => page.id !== 'click' || form.ownTemplate('clickPuzzleHtml') || form.ownTemplate('clickPuzzleHtml', form.baseline.responses));
+}
 
 export function pageMeta(id: ResponsePage): ResponsePageMeta {
   return RESPONSE_PAGES.find((page) => page.id === id)!;
@@ -70,9 +98,53 @@ export function templateKey(id: ResponsePage, format: ResponseFormat): TemplateK
   return meta.fields[format] ?? meta.fields.html!;
 }
 
-/** Has any template for the page (any format). */
-export function pageCustomized(responses: ResponsesDraft, id: ResponsePage): boolean {
-  return Object.values(pageMeta(id).fields).some((key) => (responses[key as TemplateKey] ?? '').trim() !== '');
+/** Has a template of the customer's own for the page (any format). */
+export function pageCustomized(form: Pick<WafPolicyForm, 'ownTemplate'>, id: ResponsePage): boolean {
+  return Object.values(pageMeta(id).fields).some((key) => form.ownTemplate(key as TemplateKey));
+}
+
+/**
+ * What the Content-Security-Policy meta tags of the page stop: the check (its inline script or the form it answers
+ * with), or only its worker, a script loaded from the page's own host.
+ */
+function ownPolicyStops(html: string): 'check' | 'worker' | null {
+  let stopped: 'worker' | null = null;
+  for (const meta of html.match(/<meta\b[^>]*>/gi) ?? []) {
+    if (!/http-equiv\s*=\s*["']?content-security-policy(?![\w-])/i.test(meta)) continue;
+    const content = /\scontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(meta);
+    const rules = new Map<string, string[]>();
+    for (const directive of (content?.[1] ?? content?.[2] ?? '').toLowerCase().split(';')) {
+      const [name = '', ...sources] = directive.trim().split(/\s+/);
+      if (!rules.has(name)) rules.set(name, sources);
+    }
+    const scripts = rules.get('script-src-elem') ?? rules.get('script-src') ?? rules.get('default-src');
+    // A nonce, a hash or 'strict-dynamic' takes 'unsafe-inline' away.
+    const inline = scripts?.includes("'unsafe-inline'") && !scripts.some((source) => /^'(nonce-|sha\d+-|strict-dynamic)/.test(source));
+    if ((scripts !== undefined && !inline) || rules.get('form-action')?.includes("'none'")) return 'check';
+    const workers = rules.get('worker-src') ?? rules.get('child-src') ?? rules.get('script-src') ?? rules.get('default-src');
+    if (workers && !workers.some((source) => /^('self'|\*|https?:)$/.test(source))) stopped = 'worker';
+  }
+  return stopped;
+}
+
+/**
+ * What a page of the customer's own lacks for the check to work on it; null for an empty template, which
+ * stands for the built-in page. The agent replaces every {{WAFIO_INJECT}} and adds the check at the end without one.
+ */
+export function checkPageProblem(html: string): string | null {
+  if (!html.trim()) return null;
+  // Without what the browser neither shows nor runs as written: a `<` in a quoted value starts no element,
+  // `<!-->` is a whole comment and the `<title/>` of an SVG a whole element.
+  const live = html
+    .replace(/=\s*("[^"]*"|'[^']*')/g, (value) => value.replace(/<(?!\/)/g, ''))
+    .replace(/<!--(?:-?>|[\s\S]*?(?:-->|$))|<(?!title\s*\/>)(script|style|template|noscript|textarea|title)(?=[\s/>])[\s\S]*?(?:<\/\1\s*>|$)/gi, '');
+  const stopped = ownPolicyStops(live);
+  if (stopped === 'check') return "Its Content-Security-Policy meta tag stops the check, so no visitor gets past the page. Remove the tag, or allow 'unsafe-inline' scripts in it.";
+  if (!html.includes(INJECT)) return `It has no ${INJECT}, so the check is added at the end of the page, where its button can be out of sight.`;
+  const count = live.split(INJECT).length - 1;
+  if (!count) return `${INJECT} is inside a comment or a script, style, title, textarea, template or noscript element, so the check does not run and no visitor gets past the page.`;
+  if (count > 1) return `${INJECT} is there more than once, so the check is put in more than once. Keep one.`;
+  return stopped && "Its Content-Security-Policy meta tag blocks the check's worker, so the check learns less about each browser. Allow it with worker-src 'self'.";
 }
 
 const DEMO: Record<string, string> = {
@@ -81,7 +153,8 @@ const DEMO: Record<string, string> = {
   '{{WAFIO_METHOD}}': 'semantic',
   '{{WAFIO_DETAIL}}': 'sql:stacked',
   '{{WAFIO_CWE}}': 'CWE-89',
-  '{{WAFIO_IP}}': '203.0.113.7'
+  '{{WAFIO_IP}}': '203.0.113.7',
+  '{{WAFIO_REQUEST_ID}}': '7Qd2mXr9Kc'
 };
 
 const DEMO_MESSAGES: Record<ResponsePage, string> = {
@@ -99,7 +172,7 @@ function escapeHtml(value: string): string {
 
 function demoValue(token: string, page: ResponsePage): string {
   if (token === '{{WAFIO_MESSAGE}}') return DEMO_MESSAGES[page];
-  if (token === '{{WAFIO_INJECT}}') return '[challenge widget]';
+  if (token === '{{WAFIO_INJECT}}') return '[the check, and its Continue button when needed]';
   return DEMO[token] ?? token;
 }
 
@@ -129,7 +202,13 @@ export function previewDocument(content: string, page: ResponsePage, format: Res
     const code = escapeHtml(fillTokens(content, page));
     return `<!doctype html><html><body style="${base}"><p style="margin:0 0 12px;color:${colors.muted};font-size:12px">${format.toUpperCase()} response with sample values</p><pre style="margin:0;padding:16px;border:1px solid ${colors.border};border-radius:7px;white-space:pre-wrap;word-break:break-all;font-family:${colors.mono};font-size:13px">${code}</pre></body></html>`;
   }
-  return fillTokens(content, page, (value) => `<mark style="background:none;color:${colors.accent};font-weight:600">${escapeHtml(value)}</mark>`);
+  let html = content;
+  // As the agent does: a check page without the token gets the check at the end of its body.
+  if (pageMeta(page).tokens.includes(INJECT) && !html.includes(INJECT)) {
+    const end = html.search(/<\/body>(?![\s\S]*<\/body>)/i);
+    html = end < 0 ? `${html}\n${INJECT}` : `${html.slice(0, end)}${INJECT}\n${html.slice(end)}`;
+  }
+  return fillTokens(html, page, (value) => `<mark style="background:none;color:${colors.accent};font-weight:600">${escapeHtml(value)}</mark>`);
 }
 
 /** Timer functions; injectable so the debounce in PreviewScheduler is testable without real timers. */
@@ -227,7 +306,7 @@ export function exampleTemplate(page: ResponsePage, format: ResponseFormat): str
     case 'js':
       return htmlPage('Security check', '  <h1>Checking your browser…</h1>\n  {{WAFIO_INJECT}}');
     case 'click':
-      return htmlPage('Security check', '  <h1>Complete the puzzle to continue</h1>\n  {{WAFIO_INJECT}}');
+      return htmlPage('Security check', '  <h1>One more step</h1>\n  {{WAFIO_INJECT}}');
     case 'iprep':
       return htmlPage('Access denied', '  <h1>Access denied</h1>\n  <p>Requests from {{WAFIO_IP}} are blocked.</p>');
     case 'block':

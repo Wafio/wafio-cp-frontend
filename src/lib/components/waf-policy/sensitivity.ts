@@ -2,7 +2,7 @@ import type { PathRuleDraft, PolicyDraft } from './draft';
 import { SEMANTIC_ENGINES, type SemanticEngineMeta, setOwnValues } from './engines';
 
 /** What a path chooses for the sensitivity of an engine: the policy's values, a level, or a pair that is no level. */
-export type PathSensitivity = 'policy' | SensitivityLevel | 'custom';
+export type PathSensitivity = 'policy' | SensitivityLevel | 'own' | 'custom';
 
 /** The sensitivity choice of a path for an engine. An entry that is off, or no entry, follows the policy. */
 export function pathSensitivityOf(rule: Pick<PathRuleDraft, 'semanticOverride'>, meta: SemanticEngineMeta): PathSensitivity {
@@ -13,10 +13,10 @@ export function pathSensitivityOf(rule: Pick<PathRuleDraft, 'semanticOverride'>,
 
 /**
  * Sets the sensitivity choice of a path. 'policy' drops the path's own values (setOwnValues); a level gives the path
- * an entry with the values of that level. 'custom' is a state, not a choice, and changes nothing.
+ * an entry with the values of that level. 'own' and 'custom' are states, not choices, and change nothing.
  */
 export function setPathSensitivity(rule: Pick<PathRuleDraft, 'semanticOverride'>, policy: Pick<PolicyDraft, 'semantic'>, meta: SemanticEngineMeta, choice: PathSensitivity): void {
-  if (choice === 'custom') return;
+  if (choice === 'custom' || choice === 'own') return;
   if (choice === 'policy') return setOwnValues(rule, policy, meta.key, false);
   setOwnValues(rule, policy, meta.key, true);
   const entry = rule.semanticOverride[meta.key]!;
@@ -60,27 +60,29 @@ export function sensitivityValues(meta: SemanticEngineMeta, level: SensitivityLe
   return { block, soft };
 }
 
-/** The level a pair of evidence values is, or 'custom' when it is none of the three (an empty field is the default). */
-export function sensitivityLevelOf(meta: SemanticEngineMeta, block: number | null | undefined, soft: number | null | undefined): SensitivityLevel | 'custom' {
-  const b = block ?? meta.defaultBlock;
-  const so = soft ?? meta.defaultSoft;
+/**
+ * The level a pair of evidence values is, 'own' when the policy names neither (the engine then uses its own values,
+ * which are none of the three levels), or 'custom'.
+ */
+export function sensitivityLevelOf(meta: SemanticEngineMeta, block: number | null | undefined, soft: number | null | undefined): SensitivityLevel | 'own' | 'custom' {
   if (meta.switchOnly) return 'balanced';
+  if (!block && !soft) return 'own';
   for (const level of SENSITIVITY_LEVELS) {
     const v = sensitivityValues(meta, level.value);
-    if (v.block === b && v.soft === so) return level.value;
+    if (v.block === block && v.soft === soft) return level.value;
   }
   return 'custom';
 }
 
-/** Number of engines whose block or soft threshold differs from its default (an empty field is the default). */
+/** Number of engines whose thresholds are not the ones of Balanced. */
 export function customSensitivityCount(draft: Pick<PolicyDraft, 'semantic'>): number {
   return SENSITIVITY_ENGINES.filter((meta) => {
     const s = draft.semantic[meta.key];
-    return (s.block ?? meta.defaultBlock) !== meta.defaultBlock || (s.soft ?? meta.defaultSoft) !== meta.defaultSoft;
+    return s.block !== meta.defaultBlock || s.soft !== meta.defaultSoft;
   }).length;
 }
 
-/** Puts the thresholds of every threshold engine back to their defaults. */
+/** Sets every threshold engine to Balanced. */
 export function resetSensitivity(draft: Pick<PolicyDraft, 'semantic'>): void {
   for (const meta of SENSITIVITY_ENGINES) {
     draft.semantic[meta.key].block = meta.defaultBlock;

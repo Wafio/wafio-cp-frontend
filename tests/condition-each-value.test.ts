@@ -78,6 +78,17 @@ describe('where the control changes something', () => {
     expect(await draw({ each_value: true }, 'allow')).not.toContain('Check each value');
     expect(await draw({ each_value: true })).not.toContain('Check each value');
   });
+
+  test('a header condition says when trailer lines are not read: Allow rules, tuning scopes and NOT', async () => {
+    const draw = (over: Partial<CustomRuleCondition>, action?: string) =>
+      renderComponent(ConditionRow, { cond: row({ field: 'header:x-debug', ...over }), rowId: '1', action, onremove: () => {} } as never);
+    const note = 'read the header lines only';
+    expect(await draw({}, 'allow')).toContain(note);
+    expect(await draw({})).toContain(note);
+    expect(await draw({ negate: true }, 'block')).toContain(note);
+    expect(await draw({}, 'block')).not.toContain(note);
+    expect(await draw({ field: 'query:x' }, 'allow')).not.toContain(note);
+  });
 });
 
 describe('what the editor says about the agent', () => {

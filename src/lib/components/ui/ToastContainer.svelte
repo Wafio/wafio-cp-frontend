@@ -70,7 +70,7 @@
 
 <div class="sr-only" role="status" aria-live="polite" aria-atomic="true">{announcement}</div>
 
-<div class="toast-viewport" aria-label="Notifications">
+<div class="toast-viewport" role="region" aria-label="Notifications">
   {#each visible as item (item.id)}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
@@ -215,6 +215,7 @@
 
   .toast-close {
     flex-shrink: 0;
+    min-width: var(--tap-min);
     border: 0;
     background: transparent;
     color: var(--text-muted);

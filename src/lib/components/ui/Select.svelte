@@ -345,7 +345,7 @@
     gap: var(--sp-2);
     width: 100%;
     min-width: 0;
-    min-height: 2.25rem;
+    min-height: max(2.25rem, var(--tap-min));
     padding: 0 var(--sp-3);
     background: var(--surface-input);
     color: var(--text-primary);
@@ -357,7 +357,7 @@
     cursor: pointer;
     transition: border-color 0.15s;
   }
-  .sel-sm .sel-trigger { min-height: 1.875rem; padding: 0 var(--sp-2); font-size: var(--fs-xs); }
+  .sel-sm .sel-trigger { min-height: max(1.875rem, var(--tap-min)); padding: 0 var(--sp-2); font-size: var(--fs-xs); }
   .sel-trigger:hover:not(:disabled) { border-color: var(--text-muted); }
   .is-open .sel-trigger { border-color: var(--accent); }
   .sel-trigger:disabled { cursor: not-allowed; color: var(--text-muted); background: var(--bg-tertiary); border-color: var(--border); }

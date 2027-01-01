@@ -34,7 +34,7 @@
   import ApplyToHostsFlow from '#lib/components/hosts/ApplyToHostsFlow.svelte';
   import GeoPolicyPanel from '#lib/components/firewall/GeoPolicyPanel.svelte';
   import { GEO_ALLOW_CONSEQUENCES, allowListAfter, geoAllowNeedsAck, geoDegradedStateText, geoPolicyView, type GeoMode, type GeoPolicyView } from '#lib/components/firewall/geo-policy.js';
-  import { firewallErrorMessage, firewallWarningText, firewallWarningsOf, mergeWarnings, type FirewallWarning } from '#lib/components/firewall/guard-codes.js';
+  import { firewallErrorMessage, firewallWarningText, firewallWarningsOf, mergeWarnings, notAppliedWarning, type FirewallWarning } from '#lib/components/firewall/guard-codes.js';
   import {
     getHost,
     getEBPFStatus,
@@ -116,6 +116,7 @@
     rebaseDraft,
     settingsRequests,
     settingsReview,
+    droppingLimits,
     neverReported,
     shownProtocolSupport,
     validateSettings,
@@ -669,7 +670,7 @@
 
   const accessRules = $derived<AccessRule[]>(buildAccessRules({ blocklist, allowlist, sshPorts, egress: egressList, geo, geoMode: geoPolicy.mode, geoAllowed: geoPolicy.allowed, ports: portRules }));
   const portAllowHits = $derived(portRules.filter((rule) => rule.action === 'allow').reduce((sum, rule) => sum + (rule.hit_count ?? 0), 0));
-  const settingsErrors = $derived(draft ? validateSettings(draft) : {});
+  const settingsErrors = $derived(draft ? validateSettings(draft, settingsDirty.baseline as SettingsDraft | null) : {});
   const changeCount = $derived(draft && settingsDirty.isDirty ? countChanges(settingsDirty.baseline, $state.snapshot(draft)) : 0);
   const hostName = $derived(host?.name ?? status?.agent_name ?? 'this host');
   const tabItems = $derived<TabItem[]>(
@@ -771,6 +772,13 @@
     return result === 'done';
   }
 
+  /** A save the host does not apply must not be announced as in force. */
+  function toastSaved(warnings: readonly FirewallWarning[], done: string, title: string) {
+    const notApplied = notAppliedWarning(warnings);
+    if (notApplied) toast.warning(notApplied, 'Saved, not applied');
+    else toast.success(done, title);
+  }
+
   async function sendSettings(epoch: number): Promise<boolean> {
     const [pid, aid, hid] = ids();
     let failure: string | null = null;
@@ -795,7 +803,7 @@
       return false;
     }
     syncSettings(true);
-    toast.success(`Firewall settings saved for ${hostName}. The agent applies them on its next update.`, 'Settings saved');
+    toastSaved(warnings, `Firewall settings saved for ${hostName}. The agent applies them on its next update.`, 'Settings saved');
     return true;
   }
 
@@ -826,6 +834,11 @@
       toast.error('The host has not reported its firewall configuration yet.', 'Cannot switch');
       return;
     }
+    // The banner shows what the agent reports; the saved mode can be ahead of it.
+    if (serverConfig.global.enabled && !serverConfig.global.monitor_only) {
+      toast.info(`Enforce is already saved for ${hostName}, but its agent still reports monitor-only. Configuration delivery on Overview shows when the agent applies it.`, 'Already saved');
+      return;
+    }
     guardError = null;
     guard = enforceGuard(enforceReview());
   }
@@ -833,7 +846,7 @@
   function enforceReview() {
     const previous = firewallState(serverConfig?.global, serverPortPolicy);
     const next = { ...previous, monitor_only: false };
-    return { changes: changeLines(previous, next), checks: lockoutChecks(previous, next, lockoutContext()), tier: firewallChangeTier(previous, next) };
+    return { changes: changeLines(previous, next), checks: lockoutChecks(previous, next, { ...lockoutContext(), limits: serverConfig ? droppingLimits(serverConfig) : [], maxPayload: serverConfig?.global.max_payload_bytes }), tier: firewallChangeTier(previous, next) };
   }
 
   function enforceGuard({ changes, checks, tier }: ReturnType<typeof enforceReview>): NonNullable<typeof guard> {
@@ -871,7 +884,7 @@
     await Promise.all([loadConfig(epoch), loadStatus(epoch)]);
     if (scope.isStale(epoch)) return false;
     syncSettings(true);
-    toast.success(`${hostName} now drops matching packets.`, 'Enforce mode');
+    toastSaved(saveWarnings, `${hostName} now drops matching packets.`, 'Enforce mode');
     return true;
   }
 
@@ -923,7 +936,7 @@
     if (next === 'allow' && codes.length) body.allowed_countries = codes.map((code) => ({ code, allowed: true }));
     geoError = null;
     if (!geoAllowNeedsAck({ current: geoPolicy.mode, next })) {
-      if (await applyGeo(body)) toast.success(`${hostName} now blocks only the listed countries.`, 'Geo policy saved');
+      if (await applyGeo(body)) toastSaved(saveWarnings, `${hostName} now blocks only the listed countries.`, 'Geo policy saved');
       return;
     }
     const list = allowListAfter(geoPolicy.allowed, codes);

@@ -8,6 +8,7 @@
  */
 
 import type { ReadonlyURLSearchParams } from '$app/state';
+import type { BotKind } from './api';
 
 export type FeedAction = '' | 'block' | 'log' | 'monitor' | 'allow';
 export type FeedSource = '' | 'http' | 'ws';
@@ -21,9 +22,17 @@ export interface FeedFilter {
   category: string;
   /** Exact client address (server `ip=`); '' = any. */
   ip: string;
+  /** ID of a block or check page (server `request_id=`); '' = any. */
+  requestId: string;
+  /** A number of the Bad bots card, with its sign and signed-in half. */
+  bot: '' | BotKind;
+  sign: string;
+  signedIn: '' | 'true' | 'false';
 }
 
-export const EMPTY_FEED_FILTER: Readonly<FeedFilter> = Object.freeze({ action: '', source: '', q: '', method: '', category: '', ip: '' });
+export const EMPTY_FEED_FILTER: Readonly<FeedFilter> = Object.freeze({
+  action: '', source: '', q: '', method: '', category: '', ip: '', requestId: '', bot: '', sign: '', signedIn: '',
+});
 
 /** Longest `ip` value kept from a URL (the server caps it at 64). */
 const MAX_IP = 64;
@@ -46,6 +55,8 @@ export const FEED_SOURCES: readonly { value: FeedSource; label: string }[] = [
 const MAX_Q = 256;
 const MAX_CATEGORY = 64;
 const METHOD_RE = /^[A-Z][A-Z0-9-]{0,15}$/;
+const BOT_KINDS: readonly string[] = ['blocked', 'would_be_blocked', 'checked', 'refused_by_check', 'not_shown'];
+const SIGN_RE = /^[a-z0-9_.]{1,64}$/;
 
 function params(search: ReadonlyURLSearchParams | string): URLSearchParams {
   return new URLSearchParams(typeof search === 'string' ? search : search.toString());
@@ -61,28 +72,33 @@ export function normalizeFeedFilter(input: Partial<FeedFilter>): FeedFilter {
   // The address is kept as typed (trimmed) so an invalid one is shown and
   // explained next to the field instead of silently dropped.
   const ip = (input.ip ?? '').trim().slice(0, MAX_IP);
-  return { action, source, q, method: METHOD_RE.test(method) ? method : '', category, ip };
+  const requestId = (input.requestId ?? '').trim().slice(0, 32);
+  const bot = BOT_KINDS.includes(input.bot ?? '') ? (input.bot as BotKind) : '';
+  const sign = SIGN_RE.test(input.sign ?? '') ? (input.sign as string) : '';
+  const signedIn = input.signedIn === 'true' || input.signedIn === 'false' ? input.signedIn : '';
+  // A request ID names one request: another filter could only hide it.
+  if (requestId) return { ...EMPTY_FEED_FILTER, requestId };
+  return { action, source, q, method: METHOD_RE.test(method) ? method : '', category, ip, requestId, bot, sign, signedIn };
 }
 
-/** Filter from the page URL (`?action=&source=&q=&method=&category=&ip=`). */
+/** URL parameter of each filter field. */
+const URL_KEYS: readonly [keyof FeedFilter, string][] = [
+  ['action', 'action'], ['source', 'source'], ['q', 'q'], ['method', 'method'], ['category', 'category'], ['ip', 'ip'],
+  ['requestId', 'request_id'], ['bot', 'bot'], ['sign', 'sign'], ['signedIn', 'signed_in'],
+];
+
+/** Filter from the page URL. */
 export function readFeedFilter(search: ReadonlyURLSearchParams | string): FeedFilter {
   const p = params(search);
-  return normalizeFeedFilter({
-    action: (p.get('action') ?? '') as FeedAction,
-    source: (p.get('source') ?? '') as FeedSource,
-    q: p.get('q') ?? '',
-    method: p.get('method') ?? '',
-    category: p.get('category') ?? '',
-    ip: p.get('ip') ?? '',
-  });
+  return normalizeFeedFilter(Object.fromEntries(URL_KEYS.map(([field, key]) => [field, p.get(key) ?? ''])) as Partial<FeedFilter>);
 }
 
 /** Query string (leading `?`, or '') with the filter written over `search`. */
 export function writeFeedFilter(search: ReadonlyURLSearchParams | string, filter: FeedFilter): string {
   const p = params(search);
   const f = normalizeFeedFilter(filter);
-  for (const key of ['action', 'source', 'q', 'method', 'category', 'ip'] as const) {
-    if (f[key]) p.set(key, f[key]);
+  for (const [field, key] of URL_KEYS) {
+    if (f[field]) p.set(key, f[field]);
     else p.delete(key);
   }
   const text = p.toString();
@@ -90,7 +106,7 @@ export function writeFeedFilter(search: ReadonlyURLSearchParams | string, filter
 }
 
 export function feedFilterActive(f: FeedFilter): boolean {
-  return Boolean(f.action || f.source || f.q || f.method || f.category || f.ip);
+  return URL_KEYS.some(([field]) => Boolean(f[field]));
 }
 
 /**

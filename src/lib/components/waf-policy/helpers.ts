@@ -15,6 +15,9 @@ export function num(value: unknown, fallback: NumInput): NumInput {
   return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 }
 
+/** A number above 0, else null: the agent reads an absent value and a 0 of these fields the same way. */
+export const positive = (value: unknown): number | null => (typeof value === 'number' && value > 0 ? value : null);
+
 export function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
   return typeof value === 'string' && (allowed as readonly string[]).includes(value) ? (value as T) : fallback;
 }

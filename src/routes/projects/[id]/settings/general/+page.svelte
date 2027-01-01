@@ -8,7 +8,8 @@
   import { page } from '$app/state';
   import { afterNavigate, replaceState } from '$app/navigation';
   import { base } from '#lib/paths.js';
-  import { getProjectConfig, putProjectConfig, updateProject, type ConfigSecretFlags } from '#lib/api.js';
+  import { getProjectConfig, listBehaviour, putProjectConfig, updateProject, type ConfigSecretFlags } from '#lib/api.js';
+  import { formatNumber } from '#lib/format.js';
   import { inspectionOffFromFlags, inspectionSummary } from '#lib/inspection.js';
   import { draftFromRules } from '#lib/components/waf-policy/model.js';
   import { getProjectContext } from '#lib/project-context.svelte.js';
@@ -19,6 +20,7 @@
   import Button from '#lib/components/ui/Button.svelte';
   import Field from '#lib/components/ui/Field.svelte';
   import Tabs from '#lib/components/ui/Tabs.svelte';
+  import Switch from '#lib/components/ui/Switch.svelte';
   import Alert from '#lib/components/ui/Alert.svelte';
   import Spinner from '#lib/components/ui/Spinner.svelte';
   import ConfirmModal from '#lib/components/ui/ConfirmModal.svelte';
@@ -75,7 +77,8 @@
     current?.resolve(ok);
   }
 
-  let details = $state({ name: '', description: '' });
+  // A switch stays undefined with a control plane that has no such setting: no switch, nothing sent.
+  let details = $state<{ name: string; description: string; incident_auto_close?: boolean; behaviour_alerts?: boolean }>({ name: '', description: '' });
   const detailsTracker = createDirtyTracker(() => details, { confirm: askLeave });
   let detailsLoadedFor = '';
   let detailsSubmitted = $state(false);
@@ -87,7 +90,7 @@
     const p = project;
     if (!p || p.id === detailsLoadedFor) return;
     detailsLoadedFor = p.id;
-    details = { name: p.name ?? '', description: p.description ?? '' };
+    details = { name: p.name ?? '', description: p.description ?? '', incident_auto_close: p.incident_auto_close, behaviour_alerts: p.behaviour_alerts };
     detailsTracker.reset();
     detailsSubmitted = false;
     detailsError = '';
@@ -105,10 +108,10 @@
       return;
     }
     const id = projectId;
-    const next = { name: details.name.trim(), description: details.description.trim() };
+    const next = { name: details.name.trim(), description: details.description.trim(), incident_auto_close: details.incident_auto_close, behaviour_alerts: details.behaviour_alerts };
     detailsSaving = true;
     detailsError = '';
-    const result = await updateProject(id, next.name, next.description);
+    const result = await updateProject(id, next.name, next.description, next.incident_auto_close, next.behaviour_alerts);
     detailsSaving = false;
     if (id !== projectId) return;
     if (result.error) {
@@ -122,6 +125,19 @@
     ctx.update(next);
     toast.success('Project details saved.', 'Project updated');
   }
+
+  // While the stored switch is off, say what it would have shown. It counts things services did, not incidents.
+  let wouldReport = $state(0);
+  $effect(() => {
+    const id = projectId;
+    wouldReport = 0;
+    if (project?.behaviour_alerts !== false) return;
+    const controller = new AbortController();
+    void listBehaviour(id, { limit: 1 }, controller.signal).then((res) => {
+      if (!controller.signal.aborted) wouldReport = res.data?.would_report ?? 0;
+    });
+    return () => controller.abort();
+  });
 
   function discardDetails() {
     details = { ...(detailsTracker.baseline as typeof details) };
@@ -172,7 +188,7 @@
     const result = await putProjectConfig(id, value.rules_json, expected);
     if (id !== projectId || epoch !== scopeEpoch) return { error: 'The project changed while saving. Reload its policy before saving again.' };
     if (result.error) return { error: result.error.error || 'Could not save the default WAF policy.', code: result.error.code, status: result.error.status };
-    if (result.data) config = { rules_json: value.rules_json, config_revision: result.data.config_revision };
+    if (result.data) config = { rules_json: value.rules_json, config_revision: result.data.config_revision, own_pages: result.data.own_pages };
     return {};
   }
 
@@ -211,7 +227,7 @@
       <section class="settings-card" aria-labelledby="project-details-title" bind:this={detailsSection}>
         <div class="settings-card-head">
           <h2 id="project-details-title">Project details</h2>
-          <p>How this project is named across the dashboard.</p>
+          <p>How this project is named across the dashboard{details.incident_auto_close === undefined ? '' : `${details.behaviour_alerts === undefined ? ', and' : ','} what happens to old incidents`}{details.behaviour_alerts === undefined ? '' : ', and whether unusual services open incidents'}.</p>
         </div>
         <div class="settings-fields">
           <Field label="Name" error={nameError} id="project-name" required>
@@ -220,6 +236,28 @@
           <Field label="Description" hint="Shown under the project name in the project list." id="project-description" optional>
             {#snippet children(c)}<textarea {...c} rows="2" bind:value={details.description} disabled={!canConfigure}></textarea>{/snippet}
           </Field>
+          {#if details.incident_auto_close !== undefined}
+            <div class="settings-wide"><Switch
+              bind:checked={details.incident_auto_close}
+              id="project-incident-auto-close"
+              label="Close old incidents automatically"
+              hint="Closes an open incident after 14 days without a new event, also when the host has stopped reporting, for example because its agent was stopped. Acknowledged incidents stay open. Closed incidents stay in Triage under the status Resolved."
+              disabled={!canConfigure}
+            /></div>
+          {/if}
+          {#if details.behaviour_alerts !== undefined}
+            <div class="settings-wide"><Switch
+              bind:checked={details.behaviour_alerts}
+              id="project-behaviour-alerts"
+              label="Alert when a service behaves unlike itself"
+              hint="Opens an incident when a service on a host does something unusual for it, such as a web server starting a shell. Nothing is stopped or blocked. While it is off, the services are only recorded. New projects start with it on. It does not see work inside one process, such as a PHP page reading the database, or programs started by hand from a login."
+              disabled={!canConfigure}
+            >
+              {#if project.behaviour_alerts === false && wouldReport > 0}
+                <p class="would">{wouldReport === 1 ? '1 thing that services did and nobody accepted has' : `${formatNumber(wouldReport)} things that services did and nobody accepted have`} been reported so far, or would have been with it on. One incident can hold several. <a href={`${base}/projects/${projectId}/host/trace?tab=policies&section=services`}>See what the services of a host do</a>.</p>
+              {/if}
+            </Switch></div>
+          {/if}
           <dl class="settings-facts">
             {#if project.code}<div><dt>Project code</dt><dd><code>{project.code}</code></dd></div>{/if}
             <div><dt>Project ID</dt><dd><code>{project.id}</code></dd></div>
@@ -313,6 +351,9 @@
   .settings-card-head p { margin: var(--sp-1) 0 0; font-size: var(--fs-sm); line-height: 1.6; color: var(--text-muted); max-width: 72ch; }
   .settings-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--sp-4) var(--sp-5); }
   .settings-fields textarea { resize: vertical; }
+  .settings-wide { grid-column: 1 / -1; max-width: 72ch; }
+  .would { margin: var(--sp-2) 0 0; font-size: var(--fs-sm); color: var(--text-primary); }
+  .would a { text-decoration: underline; }
   .settings-facts { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-6); margin: 0; font-size: var(--fs-sm); }
   .settings-facts dt, .settings-policy dt { color: var(--text-muted); font-size: var(--fs-xs); }
   .settings-facts dd, .settings-policy dd { margin: calc(var(--sp-1) / 2) 0 0; color: var(--text-primary); overflow-wrap: anywhere; }

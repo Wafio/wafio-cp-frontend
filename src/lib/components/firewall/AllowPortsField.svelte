@@ -89,7 +89,7 @@
   .apf { display: grid; gap: var(--sp-3); min-width: 0; }
   .apf-presets { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
   .apf-chip {
-    min-height: 32px;
+    min-height: max(32px, var(--tap-min));
     padding: var(--sp-1) var(--sp-3);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius);

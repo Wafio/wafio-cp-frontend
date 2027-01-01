@@ -36,7 +36,7 @@ const documents: [string, () => Json][] = [
 /** A draft with every group moved off its default. */
 function busy(draft: PolicyDraft): PolicyDraft {
   const d = clone(draft);
-  d.engines = { inspectionOff: true, scanAllHeaders: false, recordWeakDetections: false };
+  d.engines = { inspectionOff: true, scanAllHeaders: false, recordWeakDetections: false, refusePastLimit: true };
   Object.keys(d.semantic).forEach((key, index) => {
     const s = d.semantic[key as keyof PolicyDraft['semantic']];
     s.enabled = index % 3 !== 0;
@@ -46,18 +46,22 @@ function busy(draft: PolicyDraft): PolicyDraft {
     else if (index % 4 === 1) s.action = 'block';
     else delete s.action;
   });
-  d.geo = { allowIps: '10.0.0.0/8, 192.0.2.1', blockIps: '203.0.113.0/24\n198.51.100.9', allowCountries: 'id, sg', blockCountries: ' ru ' };
-  d.blockPolicy = { enabled: false, afterN: 5, durationSec: 120, keyFields: 'remote_addr, header:X-Id', target: 'kernel' };
-  d.flood = { enabled: true, maxRequests: 55, windowSec: 20, keyFields: 'remote_addr', allowIps: '192.0.2.50' };
+  d.geo = { allowIps: '10.0.0.0/8, 192.0.2.1', blockIps: '203.0.113.0/24\n198.51.100.9', allowCountries: 'id, sg', blockCountries: ' ru ', blockUnknownCountry: true };
+  d.blockPolicy = { enabled: false, afterN: 5, countWindowSec: 0, durationSec: 120, keyFields: 'remote_addr, header:X-Id', target: 'kernel' };
+  d.flood = { enabled: true, maxRequests: 55, windowSec: 20, keyFields: 'remote_addr', allowIps: '192.0.2.50', maxPerAddress: 4000 };
   d.bodyLimit = 5 * 1024 * 1024;
   d.bot = {
     mode: 'score', baseScore: 90, scoreThreshold: 200, emptyUA: true, headerChecks: false, clientHints: false,
     browserImpersonation: false, blockAICrawlers: true, uaBlocklist: 'curl\nwget', uaAllowlist: 'Googlebot',
     ja4Blocklist: 'T13D1516H2_AAA', ja4Allowlist: 'T13D1516H2_BBB', ja3Blocklist: 'ABCDEF0123', ja3Allowlist: 'FEDCBA3210',
+    goodBots: [{
+      raw: null, id: 'monitor', name: 'Monitor', known: '', userAgent: 'MonitorProbe', cidrs: '192.0.2.7\n198.51.100.0/24', headerName: '', headerSha256: '',
+      skip: ['score', 'rate_limits'], skipPageLimits: false,
+    }],
   };
   d.challenge = {
     enabled: true, type: 'adaptive', siteKey: ' site ', secretKey: ' ', cookieTTL: 900, trigger: 'on_bot_detect', simulation: true,
-    ipRepEnabled: true, ipRepLevel1Block: false, ipRepLevel2Block: true, allowLocalIPs: false, powDifficulty: 16, goodBotAllowlist: 'googlebot\nbingbot',
+    ipRepEnabled: true, ipRepLevel1Block: false, ipRepLevel2Block: true, allowLocalIPs: false, pageStatus: 403, goodBotAllowlist: 'googlebot\nbingbot',
   };
   d.responses = {
     jsChallengeHtml: '<p>js</p>', clickPuzzleHtml: '', ipRepHtml: '<p>ip</p>', ipRepJson: '{"ip":1}', ipRepXml: '',
@@ -71,7 +75,7 @@ function busy(draft: PolicyDraft): PolicyDraft {
   };
   d.websocket = {
     enabled: false, originCheck: true, origins: 'https://a.example.test\nhttps://b.example.test', maxTextBytes: 10, maxBinaryBytes: 20,
-    maxMessagesPerMin: 30, scanServerFrames: true, scanBinaryHashes: true,
+    maxMessagesPerMin: 30, maxConnections: 40, scanServerFrames: true, scanBinaryHashes: true,
   };
   d.siem = { enabled: true, webhookUrl: ' https://siem.example.test/hook ' };
   d.ssrf = { list: 'a.example\n# comment\n.b.example', path: ' /etc/ssrf.txt ' };
@@ -95,10 +99,10 @@ function busy(draft: PolicyDraft): PolicyDraft {
     ],
     responseDecryptAes: ` ${'b'.repeat(64)} `,
     responseFieldRules: [{ field: ' data ', aesKey: ` ${'c'.repeat(64)} ` }],
-    tuning: { effect: { skip_semantic: ['sql', '*'], logOnly: true } },
+    tuning: { effect: { skip_semantic: ['sql', '*'], logOnly: true }, storedParts: [] },
   } satisfies Partial<PathRuleDraft>);
   const regex = newPathRule();
-  Object.assign(regex, { path: '^/api/v[0-9]+', match: 'regex', tuning: { effect: { skip_semantic: ['xss'], logOnly: false } } });
+  Object.assign(regex, { path: '^/api/v[0-9]+', match: 'regex', tuning: { effect: { skip_semantic: ['xss'], logOnly: false }, storedParts: [] } });
   d.pathRules = [...d.pathRules, full, regex, newPathRule()];
   return d;
 }
@@ -155,10 +159,10 @@ function invalidDraft(): PolicyDraft {
       s.soft = 50;
     } else s.soft = 'x' as unknown as number;
   });
-  d.geo = { allowIps: '1.2.3.4\nnot-an-ip', blockIps: 'bad', allowCountries: 'ID, XX, USA', blockCountries: 'zz' };
+  d.geo = { allowIps: '1.2.3.4\nnot-an-ip', blockIps: 'bad', allowCountries: 'ID, XX, USA', blockCountries: 'zz', blockUnknownCountry: false };
   d.ssrf.list = 'ok.example\nhas space here';
-  d.blockPolicy = { enabled: true, afterN: 0, durationSec: 999_999_999, keyFields: 'remote_addr, bogus', target: 'weird' };
-  d.flood = { enabled: true, maxRequests: 0, windowSec: 100_000, keyFields: 'header:bad key', allowIps: 'zzz' };
+  d.blockPolicy = { enabled: true, afterN: 0, countWindowSec: 0, durationSec: 999_999_999, keyFields: 'remote_addr, bogus', target: 'weird' };
+  d.flood = { enabled: true, maxRequests: 0, windowSec: 100_000, keyFields: 'header:bad key', allowIps: 'zzz', maxPerAddress: null };
   d.bot.baseScore = 1000;
   d.bot.mode = 'score';
   d.bot.scoreThreshold = 0;
@@ -322,4 +326,39 @@ describe('route form validation', () => {
       expect(validateRouteForm(form, { requireRouting: false })).toMatchSnapshot();
     });
   }
+});
+
+describe('unknown country choice', () => {
+  const geo = (rules: Json) => (rulesFromDraft(draftFromRules(rules), rules).geo ?? {}) as Json;
+
+  test('a stored policy without the key stays without it', () => {
+    expect('block_unknown_country' in geo({ geo: { allow_countries: ['ID'] } })).toBe(false);
+  });
+
+  test('a stored choice is kept and can be switched', () => {
+    const rules = { geo: { allow_countries: ['ID'], block_unknown_country: true } };
+    expect(geo(rules).block_unknown_country).toBe(true);
+    const draft = draftFromRules(rules);
+    draft.geo.blockUnknownCountry = false;
+    expect((rulesFromDraft(draft, rules).geo as Json).block_unknown_country).toBe(false);
+  });
+});
+
+describe('WebSocket connection limit', () => {
+  const limits = (rules: object) => (rulesFromDraft(draftFromRules(rules), rules, { includeWebSocket: true }) as any).websocket?.limits;
+
+  test('a stored policy without it is saved without it', () => {
+    expect(limits({ websocket: { enabled: true, limits: { max_messages_per_min: 5 } } })).not.toHaveProperty('max_connections');
+  });
+
+  test('off shows an empty field', () => {
+    for (const limits of [{}, { max_connections: 0 }]) expect(draftFromRules({ websocket: { limits } }).websocket.maxConnections).toBeNull();
+  });
+
+  test('a stored limit is kept, and a negative one is refused', () => {
+    expect(limits({ websocket: { limits: { max_connections: 8 } } }).max_connections).toBe(8);
+    const d = draftFromRules({});
+    d.websocket.maxConnections = -1;
+    expect(validatePolicy(d, { countryCodes: [], includeWebSocket: true }).map((i) => i.path)).toContain('websocket.maxConnections');
+  });
 });

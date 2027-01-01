@@ -1378,8 +1378,6 @@ describe('the request and the upload', () => {
 describe('the notes on the Assignment and Routing tabs and where an agent is removed', () => {
   const dir = '../src/routes/projects/[id]/';
   const page = (path: string) => readFileSync(new URL(`${dir}${path}`, import.meta.url), 'utf8');
-  /** The text of the ConfirmModal whose confirm button says `label`. */
-  const dialog = (source: string, label: string) => source.split('<ConfirmModal').find((part) => part.includes(`confirmLabel="${label}"`))?.split('</ConfirmModal>')[0] ?? '';
 
   test('the Assignment tab warns about the key of an upload and the browser warning of Let\'s Encrypt, in Gateway only', () => {
     expect(assignmentNote({ mode: 'gateway', source: 'uploaded' })).toBe(
@@ -1444,8 +1442,10 @@ describe('the notes on the Assignment and Routing tabs and where an agent is rem
 
   test('both confirms that delete an agent carry it', () => {
     const source = page('waf/+page.svelte');
-    expect(dialog(source, 'Delete agent')).toContain('<p>{REMOVED_AGENT_TEXT}</p>');
-    expect(dialog(source, 'Delete anyway')).toContain('<p>{REMOVED_AGENT_TEXT}</p>');
+    // The page passes the text of each confirm of AgentDelete.svelte as a snippet.
+    const snippet = (name: string) => source.split(`{#snippet ${name}()}`)[1]?.split('{/snippet}')[0] ?? '';
+    expect(snippet('consequences')).toContain('<p>{REMOVED_AGENT_TEXT}</p>');
+    expect(snippet('forced')).toContain('<p>{REMOVED_AGENT_TEXT}</p>');
   });
 
   test('the confirms that revoke a host and delete a host carry it, and rotating the key does not', () => {

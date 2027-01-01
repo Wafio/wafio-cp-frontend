@@ -235,7 +235,7 @@
   .hmi-field .hmi-muted { margin: 0; }
   .hmi-input {
     box-sizing: border-box;
-    min-height: 36px;
+    min-height: max(36px, var(--tap-min));
     padding: var(--sp-2) var(--sp-3);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius);

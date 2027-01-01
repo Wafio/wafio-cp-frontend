@@ -217,8 +217,10 @@ export function parseList(text: string | readonly string[] | null | undefined, o
 }
 
 /** Request attributes the block policy and L7 flood limiter can key on. */
-export const KEY_FIELDS = ['remote_addr', 'user_agent', 'host', 'request_id'] as const;
-export type KeyField = (typeof KEY_FIELDS)[number] | `header:${string}`;
+export const KEY_FIELDS = ['remote_addr', 'user_agent', 'host'] as const;
+/** The WAF agent never fills it: not offered, but accepted so that a stored policy saves as it is. */
+export const UNFILLED_KEY_FIELD = 'request_id';
+export type KeyField = (typeof KEY_FIELDS)[number] | typeof UNFILLED_KEY_FIELD | `header:${string}`;
 
 // RFC 9110 token characters.
 const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
@@ -228,7 +230,7 @@ export function isHeaderName(value: string): boolean {
 }
 
 export function isKeyField(value: string): value is KeyField {
-  if ((KEY_FIELDS as readonly string[]).includes(value)) return true;
+  if (value === UNFILLED_KEY_FIELD || (KEY_FIELDS as readonly string[]).includes(value)) return true;
   return value.startsWith('header:') && isHeaderName(value.slice('header:'.length));
 }
 

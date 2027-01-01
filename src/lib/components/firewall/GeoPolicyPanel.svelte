@@ -69,8 +69,8 @@
   <div class="fw-panel-head">
     <h2 id={`${uid}-title`}>Geo policy</h2>
     <p class="fw-panel-sub">
-      {#if mode === 'allow'}Only the {allowed.length} allowed {allowed.length === 1 ? 'country' : 'countries'} below can open new inbound connections.
-      {:else}{blockedCount} {blockedCount === 1 ? 'country is' : 'countries are'} blocked; every other country is allowed.{/if}
+      {#if mode === 'allow'}The rule: only the {allowed.length} allowed {allowed.length === 1 ? 'country' : 'countries'} below can open new inbound connections.
+      {:else}The rule: block {blockedCount} {blockedCount === 1 ? 'country' : 'countries'}, allow every other.{/if}
     </p>
   </div>
 

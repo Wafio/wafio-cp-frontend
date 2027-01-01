@@ -267,7 +267,7 @@
   .switcher { position: relative; display: inline-block; min-width: 0; max-width: 100%; }
   .trigger {
     display: inline-flex; align-items: center; gap: var(--sp-2);
-    max-width: 100%; min-height: 32px; padding: var(--sp-1) var(--sp-3);
+    max-width: 100%; min-height: max(32px, var(--tap-min)); padding: var(--sp-1) var(--sp-3);
     font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-semibold); color: var(--text-primary);
     background: var(--bg-primary); border: 1px solid var(--border-strong); border-radius: var(--radius);
     cursor: pointer;

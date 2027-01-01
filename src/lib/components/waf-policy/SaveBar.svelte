@@ -27,9 +27,22 @@
   } = $props();
 
   const problems = $derived(form.visibleIssues.length);
+
+  // The bar is stuck over the bottom of the page and the header over the top: keep a focused control from
+  // scrolling in under either.
+  let height = $state(0);
+  $effect(() => {
+    const page = document.documentElement.style;
+    page.scrollPaddingBottom = `${height}px`;
+    page.scrollPaddingTop = 'var(--header-height)';
+    return () => {
+      page.removeProperty('scroll-padding-bottom');
+      page.removeProperty('scroll-padding-top');
+    };
+  });
 </script>
 
-<div class="wp-savebar" class:is-dirty={form.isDirty} role="region" aria-label="Unsaved policy changes">
+<div bind:offsetHeight={height} class="wp-savebar" class:is-dirty={form.isDirty} role="region" aria-label="Unsaved policy changes">
   {#if notice}<div class="wp-savebar-notice">{@render notice()}</div>{/if}
   <div class="wp-savebar-row">
   <p class="wp-savebar-status" aria-live="polite">

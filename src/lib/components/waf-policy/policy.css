@@ -100,7 +100,7 @@
 .wp-table input[aria-invalid='true'] { border-color: var(--danger); }
 .wp-table input:disabled, .wp-table select:disabled { opacity: 0.55; }
 .wp-cell-error { display: block; margin-top: var(--sp-1); color: var(--danger); font-size: var(--fs-xs); line-height: 1.4; }
-.wp-table input[type='checkbox'] { width: 1rem; height: 1rem; accent-color: var(--accent); }
+.wp-table input[type='checkbox'] { width: max(1rem, var(--tap-box)); height: max(1rem, var(--tap-box)); accent-color: var(--accent); }
 
 /* Disclosure buttons ("Engine sensitivity"). */
 .wp-disclosure {

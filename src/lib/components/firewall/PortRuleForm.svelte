@@ -45,7 +45,7 @@
   const ACTION_OPTIONS: { value: RuleAction; label: string }[] = [
     { value: 'allow', label: 'Allow' },
     { value: 'drop', label: 'Drop' },
-    { value: 'log', label: 'Log only' },
+    { value: 'log', label: 'Allow and log' },
   ];
   const parsed = $derived(parsePortInput(ports));
   const showError = $derived(ports.trim().length > 0 && parsed.error !== null);

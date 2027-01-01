@@ -187,6 +187,16 @@ export function buildRetentionUpdate(form: RetentionForm, baseline: RetentionFor
   return { tables: out };
 }
 
+/** Tables a save shortens, whose older data goes at once and does not come back. */
+export function shortenedTables(update: RetentionUpdate, tables: StorageTable[]): string[] {
+  return tables.flatMap((t) => {
+    const saved = update.tables[t.table as RetentionTable];
+    if (saved === undefined) return [];
+    const days = saved ?? t.default_days;
+    return days < t.retention_days ? [`${t.label}: from ${t.retention_days} to ${days} days`] : [];
+  });
+}
+
 /** "tables.waf_decisions" → "waf_decisions"; anything else → null. */
 export function retentionErrorTable(field: string | undefined): string | null {
   if (!field || !field.startsWith('tables.')) return null;

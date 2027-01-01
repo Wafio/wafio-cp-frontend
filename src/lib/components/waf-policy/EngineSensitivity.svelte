@@ -1,7 +1,7 @@
 <!--
   EngineSensitivity: one level per engine that weighs evidence (Relaxed, Balanced, Strict), closed by default. A level
   is a pair of evidence values (block and soft); the pairs stay editable as numbers in a second disclosure, and a pair
-  that is none of the three levels shows as Custom. An empty number field is the default, shown as its placeholder.
+  that is none of the three levels shows as Custom. An empty number field is the engine's own value.
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
@@ -24,11 +24,11 @@
     if (reveal?.section === 'protection' && reveal.group === 'sensitivity') untrack(() => ((open = true), (valuesOpen = true)));
   });
 
-  // 'custom' is a state, not a choice: no option carries it, so none is checked.
-  const LEVEL_OPTIONS: { value: SensitivityLevel | 'custom'; label: string }[] = SENSITIVITY_LEVELS.map((l) => ({ value: l.value, label: l.label }));
+  // 'own' and 'custom' are states, not choices: no option carries them, so none is checked.
+  const LEVEL_OPTIONS: { value: SensitivityLevel | 'own' | 'custom'; label: string }[] = SENSITIVITY_LEVELS.map((l) => ({ value: l.value, label: l.label }));
 
   function setLevel(meta: SemanticEngineMeta, level: string) {
-    if (level === 'custom') return;
+    if (level === 'custom' || level === 'own') return;
     const values = sensitivityValues(meta, level as SensitivityLevel);
     form.draft.semantic[meta.key].block = values.block;
     form.draft.semantic[meta.key].soft = values.soft;
@@ -43,13 +43,13 @@
   <span class="wp-chevron" aria-hidden="true"><Icon data={chevronRight} scale={0.75} /></span>
   Engine sensitivity
   <span class="wp-disclosure-meta">
-    {#if problems > 0}{problems} {problems === 1 ? 'problem' : 'problems'}, {/if}{custom === 0 ? 'all Balanced' : `${custom} ${custom === 1 ? 'engine' : 'engines'} changed`}
+    {#if problems > 0}{problems} {problems === 1 ? 'problem' : 'problems'}, {/if}{custom === 0 ? 'all Balanced' : `${custom} ${custom === 1 ? 'engine' : 'engines'} not Balanced`}
   </span>
 </button>
 <div id="wp-engine-sensitivity" class="wp-disclosure-body wp-sensitivity" hidden={!open}>
   <p class="wp-note">
     Twelve engines weigh evidence before they report an attack. Strict reports on less evidence and raises false alarms (about three times as many in our tests); Relaxed asks for more and misses some attacks.
-    Balanced is the default. The other eight engines have no level: they take Block, Log only or Off in the table above.
+    New projects start with Balanced. The other eight engines have no level: they take Block, Log only or Off in the table above.
   </p>
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="wp-table-wrap" role="region" aria-label="Engine sensitivity" tabindex="0">
@@ -74,7 +74,8 @@
                 bind:value={() => level, (chosen) => setLevel(meta, chosen)}
                 disabled={readonly}
               />
-              {#if level === 'custom'}<span class="wp-custom" id="wp-sensitivity-{meta.key}-custom">Custom: block {s.block ?? meta.defaultBlock}, soft {s.soft ?? meta.defaultSoft}</span>{/if}
+              {#if level === 'custom'}<span class="wp-custom" id="wp-sensitivity-{meta.key}-custom">Custom: block {s.block ?? 'engine value'}, soft {s.soft ?? 'engine value'}</span>
+              {:else if level === 'own'}<span class="wp-custom">Engine values: this policy names none, and the engine uses its own. Most of them report on a little less evidence than Balanced.</span>{/if}
             </td>
           </tr>
         {/each}
@@ -89,7 +90,7 @@
     <p class="wp-note">
       The numbers behind a level: the evidence an engine's parser needs for a blocking detection (block) and for a weak one (soft).
       A lower value reports more from the parsed text and can raise false alarms; a higher value reports less and can miss attacks.
-      The fast pattern checks run first and ignore them. A pair that is none of the three levels shows as Custom.
+      The fast pattern checks run first and ignore them. A pair that is none of the three levels shows as Custom. An empty field is the engine's own value.
     </p>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
     <div class="wp-table-wrap" role="region" aria-label="Evidence values" tabindex="0">
@@ -113,7 +114,7 @@
                     id={fieldId(path)}
                     bind:value={s[prop]}
                     disabled={readonly}
-                    placeholder={String(prop === 'block' ? meta.defaultBlock : meta.defaultSoft)}
+                    placeholder="engine value"
                     aria-label="{meta.label} {prop} value"
                     aria-invalid={form.error(path) ? 'true' : undefined}
                     aria-describedby={describe(path)}

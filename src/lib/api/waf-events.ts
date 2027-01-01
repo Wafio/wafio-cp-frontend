@@ -112,7 +112,7 @@ export interface WAFEventSummary extends WAFSummary {
 }
 
 /** Values of waf_decisions.action. */
-export type WAFDecisionAction = 'block' | 'allow' | 'monitor' | 'log' | 'upstream_error';
+export type WAFDecisionAction = 'block' | 'allow' | 'monitor' | 'log' | 'challenge' | 'upstream_error';
 
 /**
  * repository.WAFDecisionRow, one row of the project "recent" feed
@@ -155,8 +155,20 @@ export interface WAFDecisionRow {
   engines_off?: string[];
   /** Engine keys whose block was held back as a LOG decision (their action is Log only). Absent on an older control plane. */
   engines_log_only?: string[];
+  /** Body fields (`json:/content`) that each engine of `tuning_engines` refuses. Absent or empty: the agent named none. */
+  tuning_components?: string[];
+  tuning_engines?: string[];
   /** How strong the detection behind the decision was: "block" (a block or monitor decision, or a block held back as LOG), "weak" (a LOG that would not have blocked) or null (no detection). Absent on an older control plane. */
   strength?: DecisionStrength | null;
+  /** Points of the bot score; 0 = no sign counted. Absent on an older control plane, as are the four below. */
+  bot_score?: number;
+  /** Comma separated: `name`, `name:points` or `tls.tool:points:tool:ja4` (agent protocol). */
+  bot_signs?: string;
+  /** Name of the good bot entry that matched. */
+  good_bot?: string;
+  /** The ID on the block or check page; '' when the request got none. */
+  request_id?: string;
+  signed_in?: boolean;
 }
 
 /** Row of the project "recent" feed. */

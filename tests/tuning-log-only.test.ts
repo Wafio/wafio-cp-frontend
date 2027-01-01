@@ -31,6 +31,7 @@ const rule = (effect: Record<string, unknown>) =>
 describe('a custom tuning rule', () => {
   test('is saved with action log when the choice is on, and with nothing when it is off', () => {
     const state = emptyTuningState();
+    state.target = 'request';
     state.skipSemantic = ['sql'];
     expect(buildTuningPayload(state).effect).toEqual({ skip_semantic: ['sql'] });
     state.logOnly = true;
@@ -40,6 +41,7 @@ describe('a custom tuning rule', () => {
 
   test('the choice alone is an effect', () => {
     const state = emptyTuningState();
+    state.target = 'request';
     state.scopeConditions = [emptyConditionRow()];
     expect(tuningHasEffect(state)).toBe(false);
     expect(tuningStateError(state)).toContain('log only');
@@ -67,6 +69,9 @@ describe('the tuning of a path rule', () => {
     form.effect.logOnly = true;
     expect(tuningToJson(form)).toEqual({ target: null, effect: { action: 'log' } });
     expect(tuningFromRaw({ effect: { skip_semantic: ['xss'], action: 'log' } }).effect).toEqual({ skip_semantic: ['xss'], logOnly: true });
+    const named = tuningFromRaw({ target: { components: ['query:q', 'request'] }, effect: { skip_semantic: ['xss'] } });
+    expect(named.storedParts).toEqual(['query:q']);
+    expect(tuningToJson(named)).toEqual({ target: null, effect: { skip_semantic: ['xss'] } });
     expect(tuningFromRaw({ effect: { weaken: { score_multiplier: 0.2 } } }).effect.logOnly).toBe(true);
     expect(tuningFromRaw({ effect: { weaken: { score_multiplier: 1.5 } } }).effect.logOnly).toBe(false);
   });
@@ -81,9 +86,10 @@ describe('the tuning of a path rule', () => {
 describe('the editors', () => {
   test('the custom rule editor and the path editor show one choice and no weaken controls', async () => {
     const state = emptyTuningState();
+    state.target = 'request';
     state.logOnly = true;
     const custom = text(await renderComponent(TuningTab, { tuning: state } as never));
-    const path = text(await renderComponent(PathTuningSection, { tuning: emptyTuning() } as never));
+    const path = text(await renderComponent(PathTuningSection, { tuning: { ...emptyTuning(), target: 'request' } } as never));
     for (const html of [custom, path]) {
       expect(html).toContain('Log only for matched requests');
       expect(html).toContain('A detection that would block is recorded as LOG and the request goes on.');

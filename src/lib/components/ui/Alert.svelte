@@ -111,8 +111,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: max(28px, var(--tap-min));
+    height: max(28px, var(--tap-min));
     margin: calc(-1 * var(--sp-1)) calc(-1 * var(--sp-2)) 0 0;
     border: 0;
     border-radius: var(--radius);

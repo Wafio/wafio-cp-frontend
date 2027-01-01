@@ -49,7 +49,7 @@ describe('JWT and GraphQL rows', () => {
     expect(keys).toEqual(SEMANTIC_ENGINES.map((e) => e.key));
     const rule = pathRuleFromRaw({ path: '/a', semantic_override: { sql: { disabled: true } } });
     expect(rule.semanticOverride).not.toHaveProperty('jwt');
-    expect(pathRuleToJson(rule).semantic_override).toEqual({ sql: { disabled: true, block_threshold: 4, soft_threshold: 2.5 } });
+    expect(pathRuleToJson(rule).semantic_override).toEqual({ sql: { disabled: true } });
   });
 
   test('a path detector override is a switch; a stored base score of a version 1 document goes', () => {

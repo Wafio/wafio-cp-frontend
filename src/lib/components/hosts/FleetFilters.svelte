@@ -119,7 +119,7 @@
   .ff-field input {
     box-sizing: border-box;
     width: 100%;
-    min-height: 36px;
+    min-height: max(36px, var(--tap-min));
     padding: var(--sp-2) var(--sp-3);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius);
@@ -129,7 +129,7 @@
     font-size: var(--fs-sm);
   }
   .ff-field input:focus-visible, .ff-check input:focus-visible { outline: var(--ring-width) solid var(--ring-color); outline-offset: 1px; }
-  .ff-check { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 36px; font-size: var(--fs-sm); color: var(--text-secondary); cursor: pointer; }
+  .ff-check { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: max(36px, var(--tap-min)); font-size: var(--fs-sm); color: var(--text-secondary); cursor: pointer; }
   .ff-check input { accent-color: var(--accent); }
   .ff-count { margin: 0 0 0 auto; align-self: center; font-size: var(--fs-xs); color: var(--text-muted); }
 </style>

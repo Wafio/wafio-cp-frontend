@@ -37,7 +37,7 @@
     itemLabel="jailed addresses"
     pageSize={10}
     emptyTitle="No address is jailed"
-    emptyMessage="The WAF agent jails a source after repeated blocks, when its IP jail is on."
+    emptyMessage="The WAF agent jails a source after repeated blocks, when its IP jail is on. Applications in Monitor mode do not count."
   >
     {#snippet cell(row, column)}
       {#if column.key === 'ip'}

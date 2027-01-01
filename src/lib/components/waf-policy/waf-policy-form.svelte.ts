@@ -11,17 +11,20 @@
  * keys the form does not manage survive; `fromRules(form.toRules())` gives
  * the same draft back (tests/waf-policy-form.test.ts).
  */
-import { createDirtyTracker, type ConfirmFn, type DirtyTracker } from '../../dirty.svelte';
+import { createDirtyTracker, deepEqual, type ConfirmFn, type DirtyTracker } from '../../dirty.svelte';
 import {
   draftFromRules,
   rulesFromDraft,
   toJsonValue,
   type Json,
   type PolicyDraft,
-  type PolicyOptions
+  type PolicyOptions,
+  type ResponsesDraft
 } from './model';
-import { validatePolicy, fieldId, type PolicyIssue, type SectionId, type ValidationContext } from './validate';
+import { validatePolicy, fieldId, refusedIssue, type PolicyIssue, type SectionId, type ValidationContext } from './validate';
 import { diffPolicy, type PolicyChange } from './review';
+import { RULE_KEYS, type TemplateKey } from './responses';
+import type { TypedChallengeKeys } from './draft';
 import type { ConfigSecretFlags } from '../../api';
 import type { InspectionScope } from '../../inspection';
 
@@ -39,6 +42,15 @@ export function readPath(source: unknown, path: string): unknown {
   return current;
 }
 
+/** An address limit of 0 and an empty one are both none. */
+const comparable = (draft: PolicyDraft): PolicyDraft => ({ ...draft, flood: { ...draft.flood, maxPerAddress: draft.flood.maxPerAddress || null } });
+
+/** The agent uses no entry of such a list, so its error shows before any edit. */
+const SHOWN_AT_LOAD = new Set(['bot.uaBlocklist', 'bot.uaAllowlist']);
+
+/** A provider's two keys are asked for as soon as the provider is picked. */
+const SHOWN_WITH: Record<string, string> = { 'challenge.siteKey': 'challenge.type', 'challenge.secretKey': 'challenge.type' };
+
 export class WafPolicyForm {
   /** Editable draft; bind inputs directly to its fields. */
   draft = $state<PolicyDraft>(draftFromRules({}));
@@ -48,20 +60,26 @@ export class WafPolicyForm {
   countryCodes = $state.raw<ReadonlySet<string>>(new Set());
   /** Credential flags of the loaded config; secrets_redacted = viewer read, never save. */
   secrets = $state.raw<ConfigSecretFlags | null>(null);
+  /** Challenge keys of the types looked at since the last load or save. */
+  typedKeys: TypedChallengeKeys = {};
   /** Application or project defaults: whom the inspection texts talk about. */
   engineScope = $state<InspectionScope>('project');
+  /** The server's refusal of the last save and the value it refused; shown at that field until the value changes. */
+  #refused = $state.raw<{ issue: NonNullable<ReturnType<typeof refusedIssue>>; value: string } | null>(null);
   /** A section/group the error summary asks to reveal (e.g. open "Advanced scoring"). */
   reveal = $state<{ section: SectionId; group?: string; seq: number } | null>(null);
 
   readonly options: Readonly<PolicyOptions>;
-  #original: Json;
+  #original = $state.raw<Json>({});
   #tracker: DirtyTracker<PolicyDraft>;
   #confirm: ConfirmFn | undefined;
 
   readonly isDirty: boolean = $derived.by(() => this.#tracker.isDirty);
-  readonly issues: PolicyIssue[] = $derived.by(() =>
-    validatePolicy(this.draft, { countryCodes: this.countryCodes, includeWebSocket: this.options.includeWebSocket })
+  readonly #checked: PolicyIssue[] = $derived.by(() =>
+    validatePolicy(this.draft, { countryCodes: this.countryCodes, includeWebSocket: this.options.includeWebSocket, stored: this.#tracker.baseline })
   );
+  /** What holds up a save. */
+  readonly issues: PolicyIssue[] = $derived(this.#checked.filter((issue) => !issue.note));
   readonly changes: PolicyChange[] = $derived.by(() =>
     this.#tracker.isDirty ? diffPolicy(this.#tracker.baseline, $state.snapshot(this.draft) as PolicyDraft, { includeWebSocket: this.options.includeWebSocket }) : []
   );
@@ -72,6 +90,7 @@ export class WafPolicyForm {
     this.#original = clone(rules ?? {});
     this.draft = draftFromRules(this.#original);
     this.#tracker = createDirtyTracker(() => this.draft, {
+      equals: (a, b) => deepEqual(comparable(a), comparable(b)),
       confirm: (message) => (this.#confirm ? this.#confirm(message) : typeof window !== 'undefined' && typeof window.confirm === 'function' ? window.confirm(message) : true)
     });
   }
@@ -94,6 +113,16 @@ export class WafPolicyForm {
     return this.#tracker.baseline;
   }
 
+  /**
+   * Whether a response template is the customer's own: one the control plane names in `own_pages`, or one changed
+   * since the last save. A control plane that sends no names counts every text.
+   */
+  ownTemplate(key: TemplateKey, responses: ResponsesDraft = this.draft.responses): boolean {
+    const value = responses[key].trim();
+    const own = this.secrets?.own_pages;
+    return value !== '' && (!own || own.includes(RULE_KEYS[key]) || value !== this.baseline.responses[key].trim());
+  }
+
   /** rules_json to save: the draft written on top of the loaded rules (no `undefined` members). */
   toRules(): Json {
     return toJsonValue(rulesFromDraft($state.snapshot(this.draft) as PolicyDraft, this.#original, this.options));
@@ -101,7 +130,7 @@ export class WafPolicyForm {
 
   /** Validation with an explicit context (tests); the reactive list is `issues`. */
   validate(ctx: ValidationContext = {}): PolicyIssue[] {
-    return validatePolicy(this.draft, { countryCodes: this.countryCodes, includeWebSocket: this.options.includeWebSocket, ...ctx });
+    return validatePolicy(this.draft, { countryCodes: this.countryCodes, includeWebSocket: this.options.includeWebSocket, stored: this.#tracker.baseline, ...ctx }).filter((issue) => !issue.note);
   }
 
   /** Field changed since load/save (its errors show before the first save attempt). */
@@ -111,14 +140,31 @@ export class WafPolicyForm {
 
   /** Visible error for a draft path, or undefined. */
   error(path: string): string | undefined {
-    const issue = this.issues.find((item) => item.path === path);
-    if (!issue) return undefined;
-    return this.submitted || this.isChanged(path) ? issue.message : undefined;
+    return this.visibleIssues.find((issue) => issue.path === path)?.message;
   }
 
-  /** Visible issues (all after a save attempt, otherwise those of edited fields). */
+  /** What to know about a stored value, or ''. */
+  note(path: string): string {
+    const found = this.#checked.find((issue) => issue.note && issue.path === path);
+    return found ? `Note: ${found.message}` : '';
+  }
+
+  /** Visible issues (all after a save attempt, otherwise those of edited fields and of stored values without effect). */
   get visibleIssues(): PolicyIssue[] {
-    return this.submitted ? this.issues : this.issues.filter((issue) => this.isChanged(issue.path));
+    const issues = this.submitted ? this.issues : this.issues.filter((issue) => SHOWN_AT_LOAD.has(issue.path) || this.isChanged(issue.path) || this.isChanged(SHOWN_WITH[issue.path] ?? issue.path));
+    return this.refused ? [...issues, this.refused] : issues;
+  }
+
+  /** The refusal of the last save, while the value it names is still the refused one. */
+  get refused() {
+    const refused = this.#refused;
+    return refused && JSON.stringify(readPath(this.draft, refused.issue.path)) === refused.value ? refused.issue : null;
+  }
+
+  /** Keeps what the server said about a save (null: forget it). */
+  refuse(message: string | null): void {
+    const issue = message ? refusedIssue(message) : null;
+    this.#refused = issue ? { issue, value: JSON.stringify(readPath(this.draft, issue.path)) } : null;
   }
 
   issueCount(section: SectionId): number {
@@ -143,7 +189,9 @@ export class WafPolicyForm {
     if (rules) this.#original = clone(rules);
     if (draft) this.#tracker.reset(draft);
     else this.#tracker.reset();
+    this.typedKeys = {};
     this.submitted = false;
+    this.#refused = null;
   }
 
   /**
@@ -155,14 +203,18 @@ export class WafPolicyForm {
     this.#original = clone(rules ?? {});
     this.draft = draftFromRules(this.#original);
     this.#tracker.reset();
+    this.typedKeys = {};
     this.submitted = false;
+    this.#refused = null;
     this.reveal = null;
   }
 
   /** Restores the last saved draft. */
   discard(): void {
     this.draft = clone(this.#tracker.baseline);
+    this.typedKeys = {};
     this.submitted = false;
+    this.#refused = null;
   }
 
   /** Asks the error summary target's section to show the control (opens a collapsed group). */

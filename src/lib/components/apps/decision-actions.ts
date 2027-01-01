@@ -2,13 +2,15 @@
  * Actions offered in the decision drawer:
  * - copy the recorded request as a cURL command;
  * - tune a false positive: open Custom rules with a tuning rule prefilled
- *   from the decision (scope and the engines to skip);
+ *   from the decision (scope, the refused body fields when the decision names
+ *   them, and the engines to skip);
  * - block the client IP with an app custom rule.
  *
  * Pure functions, unit-tested in tests/apps-decision-actions.test.ts.
  */
 import type { CreateCustomRuleBody, WAFDecisionRow } from '../../api';
 import { gapFlags, SCRIPT_COVERAGE_FLAGS } from './decision-format';
+import { cleanFields } from '../../tuning-target';
 
 type Decision = Pick<
   WAFDecisionRow,
@@ -30,6 +32,9 @@ type Decision = Pick<
   | 'request_body'
   | 'body_preview'
   | 'body_size'
+  | 'tuning_components'
+  | 'tuning_engines'
+  | 'signed_in'
 >;
 
 /** POSIX shell single-quoting: `it's` → `'it'\''s'`. */
@@ -152,6 +157,11 @@ export interface TuningDraft {
   path: string;
   method: string;
   skipSemantic: string[];
+  /** Body fields the engines refuse; empty when the decision names none. */
+  fields: string[];
+  from: string;
+  host: string;
+  signedIn: boolean;
 }
 
 type CoverageRow = Pick<Decision, 'score' | 'categories' | 'match_detail'> & { coverage?: string | null };
@@ -190,6 +200,13 @@ export function canTuneDecision(d: Pick<Decision, 'action' | 'score' | 'categori
   return d.score > 0 || (d.categories?.length ?? 0) > 0 || Boolean(d.match_detail);
 }
 
+/** Why a refusal of something in the body names no field, and what to do about it; null when it names one or needs none. */
+export function unnamedFieldNote(d: Pick<Decision, 'action' | 'analyze_method' | 'match_source' | 'tuning_components'>): string | null {
+  const isBodyRefusal = d.action === 'block' && d.analyze_method === 'semantic' && (d.match_source ?? '').startsWith('body');
+  if (!isBodyRefusal || cleanFields(d.tuning_components).length) return null;
+  return 'This decision does not name the field that was refused. An agent older than 2.4.0 never names one. A newer agent names fields only in JSON and form bodies of up to 256 KB, and not always: for example not when many requests are refused at once. If you know the field, add it to the rule by hand. An uploaded file or another kind of body has no field to exempt, only the whole request.';
+}
+
 export function tuningDraftFromDecision(d: Decision, appId: string): TuningDraft {
   const path = (d.uri || '/').split('?')[0] || '/';
   const detail = d.match_detail ?? '';
@@ -204,7 +221,9 @@ export function tuningDraftFromDecision(d: Decision, appId: string): TuningDraft
     const engine = engineForCategory(String(category));
     if (engine) engines.add(engine);
   }
-  const skipSemantic = [...engines];
+  const fields = cleanFields(d.tuning_components);
+  const inFields = fields.length ? (d.tuning_engines ?? []).filter((e) => (TUNABLE_SEMANTIC_ENGINES as readonly string[]).includes(e)) : [];
+  const skipSemantic = inFields.length ? [...new Set(inFields)] : [...engines];
   const what = skipSemantic[0] ?? 'detection';
   return {
     app: appId,
@@ -213,13 +232,18 @@ export function tuningDraftFromDecision(d: Decision, appId: string): TuningDraft
     path,
     method: (d.method || '').toUpperCase() === 'WEBSOCKET' ? '' : (d.method || '').toUpperCase(),
     skipSemantic,
+    fields,
+    from: d.remote_addr || '',
+    host: d.host || '',
+    signedIn: d.signed_in === true,
   };
 }
 
 /**
  * Query string for Custom rules (`/projects/:id/rules`) that opens a new
  * tuning rule prefilled from the draft. Keys: create=tuning, app, decision,
- * name, path, method, skip_semantic (comma list).
+ * name, path, method, skip_semantic (comma list), field (one per name), from,
+ * host, signed_in.
  */
 export function tuningRuleSearch(draft: TuningDraft): string {
   const p = new URLSearchParams();
@@ -230,6 +254,10 @@ export function tuningRuleSearch(draft: TuningDraft): string {
   p.set('path', draft.path);
   if (draft.method) p.set('method', draft.method);
   if (draft.skipSemantic.length) p.set('skip_semantic', draft.skipSemantic.join(','));
+  for (const field of draft.fields) p.append('field', field);
+  if (draft.from) p.set('from', draft.from);
+  if (draft.host) p.set('host', draft.host);
+  p.set('signed_in', draft.signedIn ? '1' : '0');
   return `?${p.toString()}`;
 }
 

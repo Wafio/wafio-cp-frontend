@@ -12,6 +12,7 @@
   import download from 'svelte-awesome/icons/download';
   import upload from 'svelte-awesome/icons/upload';
   import {
+    getApp,
     listApps,
     listCustomRules,
     createCustomRule,
@@ -37,16 +38,16 @@
   import Alert from '#lib/components/ui/Alert.svelte';
   import type { DataTableColumn } from '#lib/components/ui/types.js';
   import CustomRuleModal, { type CustomRuleModalMode } from '#lib/components/CustomRuleModal.svelte';
-  import { regexNotAppliedMessage, ruleRegexError } from '#lib/components/rules/regex-error.js';
+  import { hasUnknownName, regexNotAppliedMessage, ruleRegexError, spellingNote } from '#lib/components/rules/regex-error.js';
   import UddinCodeViewer from '#lib/components/UddinCodeViewer.svelte';
   import RuleImportDialog from '#lib/components/rules/RuleImportDialog.svelte';
   import RuleStagesExplainer from '#lib/components/rules/RuleStagesExplainer.svelte';
   import { RULE_STAGES } from '#lib/components/rules/rule-stages.js';
-  import { effectLogsOnly } from '#lib/waf-config.js';
-  import { disableRisk, enableRisk, tuningScopeMatchesEverything, tuningTurnsInspectionOff, type RuleRisk } from '#lib/components/rules/rule-risk.js';
+  import { targetParts, targetPartsText } from '#lib/waf-config.js';
+  import { disableRisk, enableRisk, tuningScopeMatchesEverything, tuningSummary, type RuleRisk } from '#lib/components/rules/rule-risk.js';
   import { scriptRulesWarning } from '#lib/inspection.js';
-  import { scanModeFromStored, semanticEngineLabel } from '#lib/components/rules/registry.js';
-  import { TUNING_PREFILL_KEYS, tuningPrefillRule, wantsTuningPrefill } from '#lib/components/rules/tuning-prefill.js';
+  import { conditionMeaning } from '#lib/components/rules/registry.js';
+  import { TUNING_PREFILL_KEYS, tuningPrefillRule, tuningPrefillSource, wantsTuningPrefill, type TuningSource } from '#lib/components/rules/tuning-prefill.js';
   import {
     MAX_IMPORT_FILE_BYTES,
     MAX_RULES_PER_APP,
@@ -143,6 +144,8 @@
   let modalOpen = $state(false);
   let modalMode = $state<CustomRuleModalMode>('create');
   let modalRule = $state<CustomRule | null>(null);
+  /** Set while the editor holds a rule started from a decision. */
+  let modalSource = $state<TuningSource | null>(null);
   let deleteTarget = $state<RuleRow | null>(null);
   let deleting = $state(false);
   let togglingId = $state<string | null>(null);
@@ -271,7 +274,7 @@
     if (r.script) parts.push(r.script);
     if (r.tuning) {
       parts.push(...(r.tuning.target?.components ?? []));
-      parts.push(...(r.tuning.effect?.skip_semantic ?? []));
+      parts.push(...(r.tuning.effect?.skip_semantic ?? []), ...(r.tuning.effect?.skip_semantic_in_target ?? []));
       for (const c of r.tuning.scope?.conditions ?? []) parts.push(c.field ?? '', c.value ?? '');
     }
     return parts.join(' ').toLowerCase();
@@ -305,23 +308,17 @@
   const filtersActive = $derived(Boolean(searchQuery.trim()) || typeFilter !== 'all' || actionFilter !== 'all');
 
   function conditionText(c: CustomRuleCondition): string {
-    const op = c.operator === 'matches' || c.operator === 'regex' ? 'matches regex' : c.operator.replace(/_/g, ' ');
-    const value = c.operator === 'exists' ? '' : ` "${c.value}"`;
+    const { operator, negate } = conditionMeaning(c);
+    const op = operator === 'matches' ? 'matches regex' : operator.replace(/_/g, ' ');
+    const value = operator === 'exists' ? '' : ` "${c.value}"`;
     const fx = c.transforms?.length ? ` after ${c.transforms.join(' → ')}` : '';
-    return `${c.negate ? 'NOT ' : ''}${c.field} ${op}${value}${fx}`;
+    return `${negate ? 'NOT ' : ''}${c.field} ${op}${value}${fx}`;
   }
 
-  function tuningEffectSummary(rule: RuleRow): string {
-    const t = rule.tuning;
-    if (!t) return 'No effect configured';
-    const parts: string[] = [];
-    const sem = t.effect?.skip_semantic ?? [];
-    if (tuningTurnsInspectionOff(t)) parts.push('inspection off for matched requests');
-    else if (sem.length) parts.push(`skip ${sem.map(semanticEngineLabel).join(', ')}`);
-    if (scanModeFromStored(t.effect?.scan_mode) === 'both') parts.push('inspect fully');
-    if (effectLogsOnly(t.effect)) parts.push('log only');
-    return parts.join(' · ') || 'No effect configured';
-  }
+  const tuningEffectSummary = (rule: RuleRow) => (rule.tuning ? tuningSummary(rule.tuning) : 'No effect configured');
+
+  /** Names of a stored target that change nothing. */
+  const unusedParts = (rule: RuleRow) => (rule.tuning?.effect?.skip_semantic_in_target?.length ? [] : targetParts(rule.tuning?.target));
 
   function scriptPreview(script: string): string {
     const lines = (script ?? '').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('//'));
@@ -345,6 +342,7 @@
     if (!canConfigure || !selectedAppId) return;
     modalMode = mode;
     modalRule = rule;
+    modalSource = null;
     modalOpen = true;
   }
 
@@ -368,8 +366,16 @@
         return;
       }
       openEditor('create', rule);
+      modalSource = tuningPrefillSource(params);
     });
   });
+
+  // The control plane names what an older agent of the application does not apply.
+  async function warnOldAgent(project: string, app: string) {
+    const res = await getApp(project, app);
+    const warning = res.data?.app.proxy_warnings?.find((w) => w.code === 'POLICY_NEEDS_NEWER_AGENT');
+    if (warning) toast.warning(warning.message, 'Saved, but the agent is older', 0);
+  }
 
   // The editor asks before a save that weakens protection (saveRisk).
   async function handleSaveRule(body: CreateCustomRuleBody): Promise<boolean> {
@@ -379,11 +385,13 @@
         ? await updateCustomRule(projectId, selectedAppId, modalRule.id, body)
         : await createCustomRule(projectId, selectedAppId, body);
     if (res.error) throw ruleSaveError(res.error);
+    if (body.tuning?.effect.skip_semantic_in_target?.length) void warnOldAgent(projectId, selectedAppId);
     const state = body.enabled === false ? ' (disabled)' : '';
     toast.success(modalMode === 'edit' ? `Rule "${body.name}" saved.` : `Rule "${body.name}" created${state}.`);
     const regexNotice = regexNotAppliedMessage(res.data);
     if (regexNotice) toast.warning(regexNotice, `Rule "${body.name}" saved but not applied`);
-    // Stays until dismissed: a condition lost a setting.
+    // Stays until dismissed: the save changed what the rule does.
+    if (res.data?.spelling_corrected) toast.warning(res.data.spelling_corrected, `Spelling corrected in "${body.name}"`, 0);
     if (res.data?.each_value_note) toast.warning(res.data.each_value_note, `Check the conditions of "${body.name}"`, 0);
     await loadRules();
     return true;
@@ -505,7 +513,7 @@
   const columns: DataTableColumn<RuleRow>[] = [
     { key: 'priority', label: 'Priority', align: 'right', width: '5rem' },
     { key: 'name', label: 'Rule', rowHeader: true },
-    { key: 'type', label: 'Type and action', nowrap: true },
+    { key: 'type', label: 'Type and action' },
     { key: 'match', label: 'Match or effect' },
     { key: 'hits', label: 'Hits (30 days)', align: 'right', nowrap: true },
     { key: 'enabled', label: 'Enabled', nowrap: true },
@@ -528,6 +536,10 @@
       </Button>
     {/snippet}
   </PageHeader>
+
+  {#if project.project && !canConfigure}
+    <Alert tone="info" compact message="Read-only access: your role can view the configuration but not change it." />
+  {/if}
 
   <RuleStagesExplainer />
 
@@ -626,6 +638,8 @@
       </EmptyState>
     {:else}
       <DataTable
+        stack
+        density="compact"
         rows={filteredRules}
         {columns}
         rowKey={(r) => r.id}
@@ -648,12 +662,6 @@
           {:else if column.key === 'name'}
             <span class="rule-name">{rule.name}</span>
             {#if rule.description}<span class="rule-desc">{rule.description}</span>{/if}
-            {#if ruleRegexError(rule)}
-              <span class="regex-error">
-                <Badge tone="warning">Not applied</Badge>
-                <span class="regex-error-text">{regexNotAppliedMessage(rule)}</span>
-              </span>
-            {/if}
           {:else if column.key === 'type'}
             <span class="type-cell">
               <Badge tone={categoryTone(rule.mode, MODE_VOCAB)}>{RULE_STAGES[rule.mode]?.label ?? rule.mode}</Badge>
@@ -678,6 +686,18 @@
               </span>
             {:else}
               <span class="muted">No conditions: never matches</span>
+            {/if}
+            {#if ruleRegexError(rule)}
+              <span class="regex-error">
+                <Badge tone="warning">Not applied</Badge>
+                <span class="regex-error-text">{regexNotAppliedMessage(rule)}</span>
+              </span>
+            {/if}
+            {#if spellingNote(rule)}
+              <span class="regex-error">
+                <Badge tone="warning">{hasUnknownName(rule) ? 'Unknown name' : 'Misspelled'}</Badge>
+                <span class="regex-error-text">{spellingNote(rule)}</span>
+              </span>
             {/if}
           {:else if column.key === 'hits'}
             {#if rule.hit_count}
@@ -742,6 +762,7 @@
               {/if}
               <p class="detail-label">Effect</p>
               <p class="mono detail-text">{tuningEffectSummary(rule)}</p>
+              {#if unusedParts(rule).length}<p class="detail-text">{targetPartsText(unusedParts(rule))}</p>{/if}
             {:else}
               <p class="detail-label">{rule.name}.din (uddin-lang)</p>
               <UddinCodeViewer code={rule.script || ''} maxHeight="260px" />
@@ -775,6 +796,7 @@
   {canEditScripts}
   scriptRules={appAgent?.script_rules}
   eachValueSupport={appAgent?.rule_each_value}
+  source={modalSource}
   onSave={handleSaveRule}
   onClose={() => {
     modalOpen = false;
@@ -872,15 +894,16 @@
   .data-actions { display: inline-flex; gap: var(--sp-2); margin-left: auto; }
 
   .mono { font-family: var(--font-mono); font-size: var(--fs-sm); }
-  .rule-name { display: block; font-weight: var(--fw-medium); color: var(--text-primary); overflow-wrap: anywhere; }
+  /* The floor keeps a long name from being squeezed to a word a line. */
+  .rule-name { display: block; min-width: 18ch; font-weight: var(--fw-medium); color: var(--text-primary); max-width: 28ch; overflow-wrap: anywhere; }
   .regex-error { display: flex; align-items: flex-start; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); margin-top: var(--sp-1); }
   .regex-error-text { font-size: var(--fs-xs); color: var(--text-secondary); overflow-wrap: anywhere; }
-  .rule-desc { display: block; font-size: var(--fs-xs); font-weight: normal; color: var(--text-muted); overflow-wrap: anywhere; }
+  .rule-desc { display: block; font-size: var(--fs-xs); font-weight: normal; color: var(--text-muted); max-width: 28ch; overflow-wrap: anywhere; }
   .type-cell { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
   .muted { font-size: var(--fs-xs); color: var(--text-muted); }
   .summary {
     display: block;
-    max-width: 44ch;
+    max-width: 30ch;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

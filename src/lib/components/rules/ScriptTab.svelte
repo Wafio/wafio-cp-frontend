@@ -62,8 +62,8 @@
     { name: 'country', type: 'string', desc: 'ISO 3166 alpha-2 country code from GeoIP (empty without a GeoIP database)', example: 'ID' },
     { name: 'ua', type: 'string', desc: 'User-Agent header' },
     { name: 'body', type: 'string', desc: 'Request body, first 4 KB' },
-    { name: 'score', type: 'float', desc: 'Total engine score (0 when the engines find nothing)' },
-    { name: 'action', type: 'string', desc: 'Engine verdict before scripts, lowercase', example: '"allow" | "log" | "block"' },
+    { name: 'score', type: 'float', desc: 'Old bot score, for a policy whose Bot protection is in the old Score mode; 0 in every other' },
+    { name: 'action', type: 'string', desc: 'Engine verdict before scripts, lowercase', example: '"allow" | "log"' },
     { name: '_waf_ctx', type: 'map', desc: 'Full context, including the headers map and the detected categories', example: '_waf_ctx.headers["x-api-key"]' },
   ];
 
@@ -72,7 +72,7 @@
       label: 'Decisions',
       fns: [
         { sig: 'waf_block()', desc: 'Return BLOCK: the request is rejected on routes in Block mode. Later scripts do not run.', insert: 'waf_block()' },
-        { sig: 'waf_allow()', desc: 'Return ALLOW: replaces the engine verdict, including a Block.', insert: 'waf_allow()' },
+        { sig: 'waf_allow()', desc: 'Return ALLOW: passes the request and replaces a weak detection. A strong detection was blocked before scripts run.', insert: 'waf_allow()' },
         { sig: 'waf_log()', desc: 'Return LOG: pass the request and record the decision.', insert: 'waf_log()' },
         { sig: 'waf_return(action)', desc: 'Return "BLOCK", "ALLOW" or "LOG".', insert: 'waf_return("BLOCK")' },
       ],
@@ -93,8 +93,8 @@
     {
       label: 'Detection state',
       fns: [
-        { sig: 'waf_score()', desc: 'Engine score as a float (same as score).', insert: 'waf_score()' },
-        { sig: 'waf_action()', desc: 'Engine verdict before scripts: "allow", "log" or "block".', insert: 'waf_action()' },
+        { sig: 'waf_score()', desc: 'The old bot score (same as score).', insert: 'waf_score()' },
+        { sig: 'waf_action()', desc: 'Engine verdict before scripts: "allow" or "log"; "block" only from the old bot score.', insert: 'waf_action()' },
         { sig: 'waf_detected(cat)', desc: 'True when the verdict lists the category (case-insensitive), e.g. "SQLi".', insert: 'waf_detected("SQLi")' },
         { sig: 'waf_detected_any()', desc: 'True when the verdict lists any category.', insert: 'waf_detected_any()' },
         { sig: 'waf_detected_list()', desc: 'List of the category names on the verdict.', insert: 'waf_detected_list()' },
@@ -110,7 +110,7 @@
         { sig: 'replace(s, old, new)', desc: 'Replace all occurrences.', insert: 'replace(s, " ", "")' },
         { sig: 'substr(s, start, len)', desc: 'Substring.', insert: 'substr(s, 0, 8)' },
         { sig: 'len(x)', desc: 'Length of a string or list.', insert: 'len(body)' },
-        { sig: 'str(x)', desc: 'Convert a value to a string.', insert: 'str(score)' },
+        { sig: 'str(x)', desc: 'Convert a value to a string.', insert: 'str(len(body))' },
       ],
     },
     {
@@ -127,8 +127,8 @@
       label: 'Math and types',
       fns: [
         { sig: 'int(x) / float(x)', desc: 'Parse or convert numbers.', insert: 'int("42")' },
-        { sig: 'abs / ceil / floor', desc: 'Rounding and absolute value.', insert: 'floor(score)' },
-        { sig: 'sqrt(x) / pow(x, y)', desc: 'Square root and power.', insert: 'pow(score, 2)' },
+        { sig: 'abs / ceil / floor', desc: 'Rounding and absolute value.', insert: 'floor(2.7)' },
+        { sig: 'sqrt(x) / pow(x, y)', desc: 'Square root and power.', insert: 'pow(2, 8)' },
         { sig: 'typeof(x)', desc: 'Type name: "string", "number", "bool", "array", "map", "null".', insert: 'typeof(ua)' },
       ],
     },
@@ -170,7 +170,7 @@
     },
     {
       title: 'Strings and collections',
-      code: 'msg = "score: " + str(score)\nlist = [1, 2, 3]\nm = {"role": "admin", "ok": true}\nrole = m["role"]',
+      code: 'msg = "length: " + str(len(body))\nlist = [1, 2, 3]\nm = {"role": "admin", "ok": true}\nrole = m["role"]',
       note: 'Join strings with + (convert numbers with str()); read maps with ["key"].',
     },
   ];
@@ -183,13 +183,8 @@
     },
     {
       title: 'Allow an office network',
-      desc: 'Replaces any engine verdict, including a Block, for a trusted network.',
+      desc: 'Passes weak detections from a trusted network. To pass every detection engine, use a Match & act rule with Allow.',
       code: 'if (waf_cidr_match(ip, "192.168.1.0/24")) then:\n    waf_allow()\nend\n',
-    },
-    {
-      title: 'Score escalation gate',
-      desc: 'Block requests whose engine score is above 80, even when no engine blocked them.',
-      code: 'if (score > 80.0) then:\n    waf_block()\nend\n',
     },
     {
       title: 'Block scanner user agents',
@@ -202,26 +197,20 @@
       code: 'if (starts_with(path, "/api/") and waf_header("x-api-key") == null) then:\n    waf_block()\nend\n',
     },
     {
-      title: 'Escalate a SQL injection verdict',
-      desc: 'Combine the verdict categories with the score.',
-      code: 'if (waf_detected("SQLi") and waf_score() > 50.0) then:\n    waf_block()\nend\n',
+      title: 'Block a weak SQL injection detection',
+      desc: 'On one path, refuse what the engine only records.',
+      code: 'if (waf_detected("SQLi") and starts_with(path, "/api/")) then:\n    waf_block()\nend\n',
     },
     {
       title: 'Log anything flagged',
       desc: 'Record every request the engines flagged.',
       code: 'cats = waf_detected_list()\nif (len(cats) > 0) then:\n    waf_log()\nend\n',
     },
-    {
-      title: 'Downgrade a false positive',
-      desc: 'Soften the verdict for known-good traffic. The verdict is lowercase.',
-      code: 'if (waf_action() == "block" and waf_cidr_match(ip, "10.0.0.0/8")) then:\n    waf_log()\nend\n',
-    },
   ];
 
   const TEMPLATES: { id: string; label: string; code: string }[] = [
     { id: 'block_path', label: 'Block path', code: 'if (waf_path_match("/admin*") or waf_path_match("/internal*")) then:\n    waf_block()\nend\n' },
     { id: 'allow_cidr', label: 'Allow CIDR', code: 'if (waf_cidr_match(ip, "192.168.1.0/24") or waf_cidr_match(ip, "10.0.0.0/8")) then:\n    waf_allow()\nend\n' },
-    { id: 'score_gate', label: 'Score gate', code: 'if (score > 80.0) then:\n    waf_block()\nend\n' },
     {
       id: 'block_bad_ua',
       label: 'Block bad user agents',

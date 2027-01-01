@@ -53,6 +53,11 @@ describe('match-all detection', () => {
     expect(conditionMatchesEverything(cond('header:x-api-key', 'exists'))).toBe(false);
     expect(conditionMatchesEverything(cond('path', 'wildcard', '*'))).toBe(false); // "*" never crosses "/"
     expect(conditionMatchesEverything(cond('path', 'not_contains', 'zzz'))).toBe(false);
+    expect(conditionMatchesEverything(cond('path', 'not_contains', ''))).toBe(false);
+  });
+
+  test('a doubly negated condition is the plain test', () => {
+    expect(conditionMatchesEverything(cond('path', 'not_contains', '', { negate: true }))).toBe(true);
   });
 
   test('AND needs every condition, OR any', () => {
@@ -195,6 +200,8 @@ describe('registry validators mirror the server', () => {
     const st = emptyTuningState();
     expect(tuningStateError(st)).toContain('Apply when');
     st.scopeConditions = [emptyConditionRow()];
+    expect(tuningStateError(st)).toContain('Choose what to leave unchecked');
+    st.target = 'request';
     expect(tuningStateError(st)).toContain('effect');
     st.skipSemantic = ['sql'];
     expect(tuningStateError(st)).toBeNull(); // the effect applies to the whole request

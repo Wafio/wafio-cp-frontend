@@ -140,8 +140,8 @@
       return;
     }
     const days = Math.round(Number(validityDays));
-    if (!Number.isFinite(days) || days < 1 || days > 36500) {
-      provisionError = 'Validity must be between 1 and 36500 days.';
+    if (!Number.isFinite(days) || days < 1 || days > 3650) {
+      provisionError = 'Validity must be between 1 and 3650 days.';
       return;
     }
     const target = projectId;
@@ -263,7 +263,8 @@
         </div>
         <div class="field">
           <label for="cred-days">Valid for (days)</label>
-          <input id="cred-days" type="number" bind:value={validityDays} min="1" max="36500" disabled={!project.canConfigure} class="narrow" />
+          <input id="cred-days" type="number" bind:value={validityDays} min="1" max="3650" disabled={!project.canConfigure} class="narrow" aria-describedby="cred-days-hint" />
+          <p class="hint" id="cred-days-hint">A credential ends no later than the CA that signs it. A longer choice is shortened; Expires shows the result.</p>
         </div>
         <div class="field">
           <label for="cred-kind">Agent type</label>
@@ -441,7 +442,7 @@
   }
   .field input.narrow { width: 8rem; }
   .hint { margin: 0; font-size: var(--fs-xs); color: var(--text-muted); }
-  .binding { display: block; margin-top: calc(var(--sp-1) / 2); font-size: var(--fs-xs); font-weight: normal; color: var(--text-muted); }
+  .binding { display: block; min-width: 10rem; margin-top: calc(var(--sp-1) / 2); font-size: var(--fs-xs); font-weight: normal; color: var(--text-muted); }
   .form-actions { display: flex; justify-content: flex-end; gap: var(--sp-2); }
   .reveal { border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius); padding: var(--sp-4); display: grid; gap: var(--sp-3); background: var(--bg-secondary); }
   .reveal-head { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }

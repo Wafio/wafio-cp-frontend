@@ -257,7 +257,7 @@
       label: 'Ask the application (recommended)',
       description: 'Files in the folder come from it; everything else goes to your application as before. For a PHP site, choose its public folder.',
     },
-    { value: 'not_found', label: 'Answer Not found', description: 'The folder is the whole site; your application gets no requests.' },
+    { value: 'not_found', label: 'Answer Not found', description: 'The folder is the whole site. Your application gets no requests, except WebSocket connections and paths under Backends by path.' },
   ];
 
   const compressionNote = $derived(busy === 'compression' ? 'Saving…' : compressionDirty ? 'Unsaved changes' : '');

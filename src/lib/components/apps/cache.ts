@@ -437,7 +437,7 @@ export const CACHE_SWITCH_HINT =
 export const CACHE_FIXED = "Each answer carries X-Cache: HIT, MISS, BYPASS or STALE, which your browser's developer tools show.";
 /** Shown with the numbers while files come from a folder: they carry BYPASS too, but the agent leaves them out of the counts. */
 export const FOLDER_NOT_COUNTED = 'Files that WAFio serves from your folder carry X-Cache: BYPASS too, but they are not counted in these numbers.';
-export const RULES_LEAD = 'A rule applies to every path that starts with the text you enter. When several match, the longest one wins.';
+export const RULES_LEAD = 'A rule applies to every path that starts with the text you enter. When several match, the longest one wins. How long a rule keeps an answer counts only when your application does not say it: a lifetime in its Cache-Control or Expires header wins, also a shorter one.';
 export const RULES_COOKIES =
   'A rule sends its copies to every visitor who is not signed in, with cookies or without. A signed-in visitor still gets a fresh answer from your application. An answer made for a visitor who sends another kind of cookie is still kept only when it is marked public or is an image, font, video, sound, style or script file. "Also for signed-in visitors" lifts both limits on that path.';
 export const RULES_EMPTY = 'No path rules: every path follows the settings above.';
@@ -447,7 +447,8 @@ export const COOKIES_HINT =
   "One name a line. Visitors with one of these cookies count as signed in. WAFio already knows the common ones: names with sess in them, such as PHPSESSID and laravel_session, and the WordPress sign-in cookies. Add your application's own if its session cookie has another name: a session cookie that WAFio does not know counts as an ordinary cookie, so its visitor is not recognised as signed in and gets the same stored pages as everyone.";
 export const COOKIES_LEAD =
   'WAFio treats a visitor as signed in when the request carries an Authorization header, a user name in the address, or a session cookie. Compression leaves their pages uncompressed. The cache never answers them from a stored copy and never stores their answers: they always get a fresh answer from your application, marked X-Cache: BYPASS, unless a path rule has "Also for signed-in visitors". A visitor with a cookie of another kind, such as analytics or consent, is not signed in: they get stored copies like everyone, but WAFio keeps an answer made for them only when it is marked public or is an image, font, video, sound, style or script file. The names below are used while compression or the cache is on.';
-export const COOKIES_IN_CACHE = 'Which cookies mean a signed-in visitor is set under Signed-in visitors, above.';
+export const COOKIES_IN_CACHE =
+  "If your application sends files that belong to one visitor, such as a profile photo, add the name of its login cookie under Signed-in visitors, above, when it is not a common one. Or store those files encrypted and set Response decryption on their rule path. WAFio keeps no copy of either. Without one of the two, another visitor can get the stored file.";
 
 export const REMOVE_HINT_URL = 'Every variant of this address goes, compressed or not.';
 export const REMOVE_HINT_PREFIX = 'Everything stored under this path goes, on every host name of the application.';

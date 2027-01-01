@@ -1,6 +1,6 @@
 <!--
   AppBlockWindow: the Block window tab: clients the WAF agent currently
-  blocks (WAF rules, Login Protection, Block Policy), grouped per key, with
+  blocks (Login Protection, Block Policy), grouped per key, with
   "Request unblock" (simple confirmation). Block windows are
   agent-wide: they cover every application on the agent. Refreshes every
   10 s while visible.
@@ -13,7 +13,7 @@
   import { categoryTone } from '#lib/tone.js';
   import { formatDateTime, formatRelative } from '#lib/format.js';
   import { toast } from '#lib/stores/toast.js';
-  import { groupBlockEntries, reasonLabel, unblockOperationText, type BlockGroup } from './block-window';
+  import { groupBlockEntries, reasonLabel, unblockOperationText, unblockRequestedText, type BlockGroup } from './block-window';
 
   let { projectId, agentId, agentName = '', canConfigure = false }: { projectId: string; agentId: string; agentName?: string; canConfigure?: boolean } = $props();
 
@@ -77,7 +77,7 @@
     confirm = null;
     const failed = results.find((r) => r.error);
     if (failed?.error) toast.error(failed.error.error || 'The unblock request failed.', 'Unblock not requested');
-    else toast.success('The agent removes the block once it acknowledges the request.', 'Unblock requested');
+    else toast.success(unblockRequestedText(results.map((r) => r.data)), 'Unblock requested');
     await poller.trigger();
   }
 </script>
@@ -86,7 +86,7 @@
   <header class="bw-head">
     <div>
       <h2 id="bw-title">Block window</h2>
-      <p>Clients that {agentName ? `agent ${agentName}` : 'the agent'} blocks right now, from WAF rules, Login Protection and Block Policy. Blocks are agent-wide and cover every application on the agent.</p>
+      <p>Clients that {agentName ? `agent ${agentName}` : 'the agent'} blocks right now, through Login Protection or the block policy. A client of the block policy is listed once it sends a request inside its block. Each block holds for the application it happened on; the list shows all applications of the agent.</p>
     </div>
     <Button variant="secondary" size="sm" loading={loading && entries.length > 0} onclick={() => void poller.trigger()}>Refresh</Button>
   </header>
@@ -100,7 +100,7 @@
     error={error || null}
     onretry={() => void poller.trigger()}
     emptyTitle="No active blocks"
-    emptyMessage="Clients blocked by WAF rules, Login Protection or Block Policy appear here until their block expires."
+    emptyMessage="Clients locked out by Login Protection appear here. A client of the block policy is listed once it sends a request inside its block."
     actionsLabel="Unblock"
     density="compact"
   >

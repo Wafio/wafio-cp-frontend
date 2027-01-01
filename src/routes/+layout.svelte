@@ -265,8 +265,8 @@
   .root-content:focus { outline: none; }
   .gate { text-align: center; color: var(--text-muted); padding: var(--sp-6); font-size: var(--fs-sm); }
   .theme-toggle {
-    width: 34px;
-    height: 34px;
+    width: max(34px, var(--tap-min));
+    height: max(34px, var(--tap-min));
     display: inline-flex;
     align-items: center;
     justify-content: center;

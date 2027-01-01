@@ -207,9 +207,40 @@ describe('specific round-trip defects', () => {
       const rules = { block_policy: bp };
       const { draft, saved } = roundTrip(rules);
       expect(draft.blockPolicy.target).toBe('waf');
-      expect(saved.block_policy as Json).toEqual({ ...bp, block_after_n_blocks: 20, block_duration_sec: 60, key_fields: ['remote_addr', 'user_agent'] });
+      expect(saved.block_policy as Json).toEqual(bp);
     }
     expect(roundTrip({}).saved).not.toHaveProperty('block_policy.target');
+  });
+
+  test('block policy counting period: absent reads as never and a save adds no key', () => {
+    const rules = { block_policy: { enabled: true } };
+    const { draft, saved } = roundTrip(rules);
+    expect(draft.blockPolicy.countWindowSec).toBe(0);
+    expect(saved.block_policy as Json).toEqual(rules.block_policy);
+    expect(roundTrip({}).saved).not.toHaveProperty('block_policy.count_window_sec');
+  });
+
+  test('block policy counting period: a chosen one is written, shown in the changes and can be set back to never', () => {
+    const rules = { block_policy: { enabled: true } };
+    const picked = draftFromRules(rules);
+    picked.blockPolicy.countWindowSec = 7200;
+    const saved = toJsonValue(rulesFromDraft(picked, rules));
+    expect((saved.block_policy as Json).count_window_sec).toBe(7200);
+    expect(draftFromRules(saved).blockPolicy.countWindowSec).toBe(7200);
+    expect(diffPolicy(draftFromRules(rules), picked).find((change) => change.path === 'blockPolicy.countWindowSec')).toMatchObject({ before: 'Never', after: '7,200 s' });
+    const back = draftFromRules(saved);
+    back.blockPolicy.countWindowSec = 0;
+    expect((toJsonValue(rulesFromDraft(back, saved)).block_policy as Json).count_window_sec).toBe(0);
+  });
+
+  test('block policy counting period: 1 hour to 30 days, or never', () => {
+    const issue = (value: number) => {
+      const draft = draftFromRules({});
+      draft.blockPolicy.countWindowSec = value;
+      return validatePolicy(draft).find((i) => i.path === 'blockPolicy.countWindowSec');
+    };
+    for (const ok of [0, 3600, 86400, 2592000]) expect(issue(ok)).toBeUndefined();
+    for (const bad of [1, 3599, 2592001, 3600.5, Number.NaN]) expect(issue(bad)).toBeDefined();
   });
 
   test('block policy target: kernel is written, and back to waf is written once the document had a target', () => {
@@ -297,14 +328,14 @@ describe('specific round-trip defects', () => {
       expect(draftFromRules(rules).engines.recordWeakDetections).toBe(recorded);
       const saved = toJsonValue(rulesFromDraft(draftFromRules(rules), rules));
       expect(saved).not.toHaveProperty('thresholds');
-      expect((saved.semantic_policies as Json).record_weak_detections).toBe(recorded ? undefined : false);
+      expect(((saved.semantic_policies ?? {}) as Json).record_weak_detections).toBe(recorded ? undefined : false);
     }
     // The new key wins, and switching it back on removes it.
     const rules = { semantic_policies: { record_weak_detections: false }, thresholds: { log: 80, block: 150 } };
     const draft = draftFromRules(rules);
     expect(draft.engines.recordWeakDetections).toBe(false);
     draft.engines.recordWeakDetections = true;
-    expect((toJsonValue(rulesFromDraft(draft, rules)).semantic_policies as Json)).not.toHaveProperty('record_weak_detections');
+    expect((toJsonValue(rulesFromDraft(draft, rules)).semantic_policies ?? {}) as Json).not.toHaveProperty('record_weak_detections');
   });
 
   test('the block value of a version 1 document is the threshold of bot Score mode', () => {
@@ -338,6 +369,18 @@ describe('specific round-trip defects', () => {
 });
 
 describe('validation', () => {
+  test('refuses an entry of the JA3 lists that is no hash, and keeps a stored one', () => {
+    const draft = draftFromRules(goDefaultRules());
+    const issue = (path: string, stored?: PolicyDraft) => validatePolicy(draft, { stored }).find((item) => item.path === path);
+    draft.bot.ja3Blocklist = 'E7D705A3286E19EA42F587B344EE6865';
+    expect(issue('bot.ja3Blocklist')).toBeUndefined();
+    draft.bot.ja3Blocklist = draft.bot.ja3Allowlist = 'not-a-fingerprint';
+    expect(issue('bot.ja3Blocklist')).toMatchObject({ section: 'bots', group: 'legacy-ja3' });
+    expect(issue('bot.ja3Blocklist')?.message).toContain('"not-a-fingerprint" is not a JA3 hash');
+    expect(issue('bot.ja3Allowlist')?.section).toBe('good-bots');
+    expect(issue('bot.ja3Blocklist', structuredClone(draft))?.note).toBe(true);
+  });
+
   test('block policy target accepts waf and kernel only', () => {
     const targetIssue = (value: string) => {
       const draft = draftFromRules({ block_policy: { target: value } });
@@ -351,12 +394,24 @@ describe('validation', () => {
     expect(bad?.message).toContain('"firewall"');
   });
 
+  test('a stored request_id key stays valid and is saved as it was, and an error does not offer it', () => {
+    const rules = { block_policy: { key_fields: ['request_id'] }, l7_flood: { enabled: true, max_requests: 5, window_sec: 60, key_fields: ['request_id', 'user_agent'] } };
+    const { draft, saved } = roundTrip(rules);
+    expect(validatePolicy(draft).filter((issue) => issue.path.endsWith('keyFields'))).toEqual([]);
+    expect((saved.block_policy as Json).key_fields).toEqual(['request_id']);
+    expect((saved.l7_flood as Json).key_fields).toEqual(['request_id', 'user_agent']);
+    draft.blockPolicy.keyFields = 'cookie';
+    const message = validatePolicy(draft).find((issue) => issue.path === 'blockPolicy.keyFields')?.message;
+    expect(message).toBe('Client key: "cookie" is not supported. Use remote_addr, user_agent, host or header:Header-Name.');
+  });
+
   test('reports every invalid field at once with field ids and sections', () => {
     const draft = draftFromRules({});
     draft.geo.allowIps = '10.0.0.1\n1::2::3';
     draft.geo.blockCountries = 'XX';
     draft.flood.allowIps = '10.0.0.0/8\nfrontend-host';
     draft.blockPolicy.keyFields = 'remote_addr, cookie';
+    draft.bot.mode = 'score';
     draft.bot.baseScore = null;
     draft.siem.enabled = true;
     draft.semantic.sql.soft = 9;
@@ -408,13 +463,39 @@ describe('validation', () => {
     expect(paths).toContain('tuning');
     rule.path = '[';
     rule.match = 'regex';
-    expect(validatePathRule(rule)[0].message).toContain('Invalid regular expression');
+    expect(validatePathRule(rule)[0].message).toContain('not a valid RE2 regular expression');
+    for (const [path, ok] of [['(?i)^/admin', true], ['^/a(?=b)', false]] as const) {
+      expect(validatePathRule({ ...newPathRule(), path, match: 'regex' }).length === 0).toBe(ok);
+    }
   });
 
   test('a User-Agent pattern that does not compile is reported', () => {
     const draft = draftFromRules({});
     draft.bot.uaBlocklist = 'curl\nbad(pattern';
     expect(validatePolicy(draft).find((issue) => issue.path === 'bot.uaBlocklist')?.message).toContain('bad(pattern');
+  });
+
+  test('a User-Agent pattern is judged as the agent reads it, not as JavaScript does', () => {
+    const wrong = (pattern: string) => {
+      const draft = draftFromRules({});
+      draft.bot.uaAllowlist = pattern;
+      return validatePolicy(draft).some((issue) => issue.path === 'bot.uaAllowlist');
+    };
+    for (const pattern of ['(?i)curl', 'a(?s:.)b', '(?P<name>bot)', '\\(?=x', 'a\\\\1+', '\\Q(\\E', '[\\.-]x', '\\x41\\d\\b']) {
+      expect([pattern, wrong(pattern)]).toEqual([pattern, false]);
+    }
+    for (const pattern of ['(?!Googlebot)bot', '(?<=a)b', '(a)\\1', '\\u0041', '\\cJ+', '(unclosed', 'a**']) {
+      expect([pattern, wrong(pattern)]).toEqual([pattern, true]);
+    }
+  });
+
+  test('a stored list with a wrong pattern says so before any edit, until the pattern is gone', () => {
+    const form = WafPolicyForm.fromRules({ bot_protection: { mode: 'block', ua_blocklist: ['curl', '(unclosed'] } });
+    expect(form.error('bot.uaBlocklist')).toBe('User-Agent blocklist: "(unclosed" is not a valid regular expression. No entry of this list works until it is corrected or removed, the built-in list included.');
+    expect(form.issueCount('bots')).toBe(1);
+    form.draft.bot.uaBlocklist = 'curl';
+    expect(form.error('bot.uaBlocklist')).toBeUndefined();
+    expect(form.issueCount('bots')).toBe(0);
   });
 });
 
@@ -450,6 +531,30 @@ describe('review diff', () => {
     after.pathRules.splice(1, 1);
     const changes = diffPolicy(draftFromRules(rules), after);
     expect(changes).toEqual([expect.objectContaining({ section: 'path-rules', note: 'removed', label: 'Rule path ^/v[0-9]+/upload$' })]);
+  });
+});
+
+describe('country codes in the review', () => {
+  test('a code typed in lower case is the same country', () => {
+    const before = draftFromRules(fullRules());
+    const after = draftFromRules(fullRules());
+    before.geo.blockCountries = 'ID';
+    after.geo.blockCountries = 'id';
+    expect(diffPolicy(before, after)).toEqual([]);
+    after.geo.blockCountries = 'id\nsg';
+    expect(diffPolicy(before, after)[0]).toMatchObject({ added: ['SG'], removed: [] });
+  });
+});
+
+describe('a WebSocket limit below zero', () => {
+  test('is refused, and so is a number that cannot be meant', () => {
+    const draft = draftFromRules(fullRules());
+    draft.websocket.maxConnections = -1;
+    const messages = validatePolicy(draft, { includeWebSocket: true }).map((issue) => issue.message);
+    expect(messages).toContain('Open connections must be between 0 and 10,000,000.');
+    draft.websocket.maxConnections = 0;
+    draft.websocket.maxTextBytes = 2 ** 40;
+    expect(validatePolicy(draft, { includeWebSocket: true }).map((issue) => issue.message)).toEqual(['Maximum text message must be a size from 0 to 1 GiB.']);
   });
 });
 

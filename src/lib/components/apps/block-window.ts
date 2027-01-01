@@ -73,6 +73,14 @@ export function unblockOperationText(op: UnblockOperation): string {
   return `${op.status}${detail} (command ${op.command_id})`;
 }
 
+/** What the toast says after requests that were sent. */
+export function unblockRequestedText(operations: readonly (UnblockOperation | undefined)[]): string {
+  const sent = 'The agent removes its block once it acknowledges the request.';
+  return operations.some((op) => op?.host_firewall)
+    ? `${sent} The server firewall can go on dropping this client until the block ends. An Allowlist entry in the host firewall lets it in before that.`
+    : sent;
+}
+
 export function reasonLabel(reason: string): string {
   if (reason === 'LoginProtection') return 'Login protection';
   if (reason === 'BlockPolicy') return 'Block policy';

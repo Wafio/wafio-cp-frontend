@@ -16,6 +16,8 @@ describe('path rule case folding (mirrors engine CaseInsensitiveMatch)', () => {
     ['body size limit', rule({ bodySizeLimit: 1024 }), true],
     ['login protection', rule({ loginProtection: login }), true],
     ['rate limit with inspection off', rule({ rateLimit: limit, inspectionOff: true }), false],
+    ['rate limit on a path kept open', rule({ rateLimit: limit, accessOpen: true }), false],
+    ['block on a path kept open', rule({ block: { status: 403, message: '' }, accessOpen: true }), true],
     ['block', rule({ block: { status: 403, message: '' } }), true],
     ['explicit false beats block', rule({ block: { status: 403, message: '' }, caseInsensitive: false }), false],
     ['explicit true', rule({ caseInsensitive: true }), true]

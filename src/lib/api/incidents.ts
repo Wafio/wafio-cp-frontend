@@ -1,3 +1,4 @@
+import type { BehaviourQuestion } from './behaviour';
 import { api, type OkResponse } from './client';
 
 export interface HostIncident {
@@ -7,6 +8,10 @@ export interface HostIncident {
   technique_id: string;
   tactic: string;
   comm: string;
+  /** Program path of the event the incident shows. */
+  exe_path?: string;
+  /** The program is the file at exe_path on the host, in the host's mount namespace, and only root can change it. */
+  exe_on_host?: boolean;
   severity: number;
   severity_name: string;
   status: 'open' | 'acknowledged' | 'resolved';
@@ -18,6 +23,9 @@ export interface HostIncident {
   resolved_at?: string;
   resolved_by?: string;
   sample_description: string;
+  /** Set when a service behaved unlike itself. 'overflow' has no list to accept. */
+  behaviour?: 'one' | 'group' | 'overflow';
+  behaviour_entries?: { id: string; question: BehaviourQuestion; target: string; accepted: boolean }[];
 }
 
 export interface IncidentStats {

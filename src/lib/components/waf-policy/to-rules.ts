@@ -2,6 +2,7 @@ import { INSPECTION_KEYS, inspectionFlagsToSave } from '../../inspection';
 import { mergeWafRules, type SemanticPolicy, serializeSemanticPolicy } from '../../waf-config';
 import { DEFAULT_BOT_SCORE_THRESHOLD, type Json, type PolicyDraft, type PolicyOptions } from './draft';
 import { SEMANTIC_ENGINES } from './engines';
+import { goodBotToJson } from './good-bots';
 import { formatEngineByteSize, listOrUndefined, n, obj, parseEngineByteSize, splitLines, storedAction, withEngineAction, withoutKeys } from './helpers';
 import { pathRuleToJson } from './path-rules';
 
@@ -19,6 +20,8 @@ function semanticPoliciesToJson(draft: PolicyDraft, origSp: Json): Json {
   // Absent = true: written only while weak detections are not recorded, so the key of a document that had it is removed
   // when the switch is back on.
   semanticPolicies.record_weak_detections = draft.engines.recordWeakDetections ? undefined : false;
+  // Absent = log: off is written only over a document that names the key.
+  semanticPolicies.on_decompress_limit = draft.engines.refusePastLimit ? 'block' : typeof origSp.on_decompress_limit === 'string' ? 'log' : undefined;
   // No editor control yet: keep a stored on_uninspected ("log" | "block").
   if (typeof origSp.on_uninspected === 'string') {
     semanticPolicies.on_uninspected = origSp.on_uninspected;
@@ -38,7 +41,7 @@ function semanticPoliciesToJson(draft: PolicyDraft, origSp: Json): Json {
       else semanticPolicies[meta.key] = holds ? { ...entry, disabled: false } : undefined;
       continue;
     }
-    const policy = serializeSemanticPolicy(saved, n(d.block, meta.defaultBlock), n(d.soft, meta.defaultSoft), !d.enabled);
+    const policy = serializeSemanticPolicy(saved, d.block, d.soft, !d.enabled);
     semanticPolicies[meta.key] = withEngineAction(policy, action, saved.action !== undefined);
   }
   return semanticPolicies;
@@ -47,6 +50,7 @@ function semanticPoliciesToJson(draft: PolicyDraft, origSp: Json): Json {
 /** Bot protection is one mode control. "Off" keeps the last active mode in `mode` (the engine only runs when enabled && mode != off). */
 function botToJson(draft: PolicyDraft, origBot: Json): Json {
   const botMode = draft.bot.mode;
+  const goodBots = draft.bot.goodBots.map(goodBotToJson);
   const savedMode = typeof origBot.mode === 'string' && origBot.mode ? origBot.mode : 'off';
   return {
     enabled: botMode !== 'off',
@@ -63,7 +67,9 @@ function botToJson(draft: PolicyDraft, origBot: Json): Json {
     header_checks: draft.bot.headerChecks,
     client_hints_check: draft.bot.clientHints,
     browser_impersonation_check: draft.bot.browserImpersonation,
-    block_ai_crawlers: draft.bot.blockAICrawlers
+    block_ai_crawlers: draft.bot.blockAICrawlers,
+    // The control plane keeps a key that a save leaves out, so an emptied list is written as [].
+    good_bots: goodBots.length || origBot.good_bots !== undefined ? goodBots : undefined
   };
 }
 
@@ -85,7 +91,8 @@ function challengeToJson(draft: PolicyDraft, origChallenge: Json): Json {
     ip_rep_block_level1: c.ipRepLevel1Block,
     ip_rep_block_level2: c.ipRepLevel2Block,
     allow_local_ips: c.allowLocalIPs,
-    pow_difficulty: c.type === 'js_challenge' || c.type === 'adaptive' ? c.powDifficulty : undefined,
+    follow_mode: c.followMode,
+    page_status: c.pageStatus,
     good_bot_allowlist: listOrUndefined(splitLines(c.goodBotAllowlist)),
     custom_js_challenge_html: textFor('custom_js_challenge_html', res.jsChallengeHtml),
     custom_click_puzzle_html: textFor('custom_click_puzzle_html', res.clickPuzzleHtml),
@@ -138,7 +145,8 @@ function websocketToJson(draft: PolicyDraft): Json {
     limits: {
       max_text_bytes: n(w.maxTextBytes, 0),
       max_binary_bytes: n(w.maxBinaryBytes, 0),
-      max_messages_per_min: n(w.maxMessagesPerMin, 0)
+      max_messages_per_min: n(w.maxMessagesPerMin, 0),
+      max_connections: n(w.maxConnections, 0)
     },
     scan_server_frames: w.scanServerFrames,
     scan_binary_hashes: w.scanBinaryHashes
@@ -159,16 +167,19 @@ export function rulesFromDraft(draft: PolicyDraft, original: Json | null | undef
       allow_ips: splitLines(draft.geo.allowIps, { commas: true }),
       block_ips: splitLines(draft.geo.blockIps, { commas: true }),
       allow_countries: splitLines(draft.geo.allowCountries, { commas: true }).map((code) => code.toUpperCase()),
-      block_countries: splitLines(draft.geo.blockCountries, { commas: true }).map((code) => code.toUpperCase())
+      block_countries: splitLines(draft.geo.blockCountries, { commas: true }).map((code) => code.toUpperCase()),
+      block_unknown_country: draft.geo.blockUnknownCountry
     },
     siem: { enabled: draft.siem.enabled, webhook_url: draft.siem.webhookUrl.trim() },
     block_policy: {
       enabled: draft.blockPolicy.enabled,
-      block_after_n_blocks: n(draft.blockPolicy.afterN, 20),
-      block_duration_sec: n(draft.blockPolicy.durationSec, 60),
+      block_after_n_blocks: n(draft.blockPolicy.afterN, 5),
+      block_duration_sec: n(draft.blockPolicy.durationSec, 3600),
+      count_window_sec: n(draft.blockPolicy.countWindowSec, 0),
       key_fields: splitLines(draft.blockPolicy.keyFields, { commas: true }),
       // Absent and "" mean WAFio only: an untouched policy keeps the spelling it had.
-      target: draft.blockPolicy.target === 'waf' && !origBlockTarget ? origBlockTarget : draft.blockPolicy.target
+      target: draft.blockPolicy.target === 'waf' && !origBlockTarget ? origBlockTarget : draft.blockPolicy.target,
+      ipv6_network: draft.blockPolicy.ipv6Network
     },
     request_body_limit: bodyLimitToJson(draft, orig),
     content_scan: {
@@ -186,7 +197,10 @@ export function rulesFromDraft(draft: PolicyDraft, original: Json | null | undef
       max_requests: n(draft.flood.maxRequests, 100),
       window_sec: n(draft.flood.windowSec, 60),
       key_fields: splitLines(draft.flood.keyFields, { commas: true }),
-      allow_ips: splitLines(draft.flood.allowIps, { commas: true })
+      allow_ips: splitLines(draft.flood.allowIps, { commas: true }),
+      // Kept like good_bots: an emptied limit is written as 0.
+      max_requests_per_address: draft.flood.maxPerAddress || obj(orig.l7_flood).max_requests_per_address !== undefined ? n(draft.flood.maxPerAddress, 0) : undefined,
+      ipv6_network: draft.flood.ipv6Network
     },
     ...ssrfEdits(draft, orig),
     bot_protection: botToJson(draft, obj(orig.bot_protection)),
@@ -203,14 +217,24 @@ export function rulesFromDraft(draft: PolicyDraft, original: Json | null | undef
  * again when the stored document lacks them and the value is still the default.
  */
 const ABSENT_IS_DEFAULT: readonly (readonly [string, unknown])[] = [
+  ['geo.block_unknown_country', false],
+  ['block_policy.enabled', false],
+  ['block_policy.block_after_n_blocks', 5],
+  ['block_policy.block_duration_sec', 3600],
+  ['block_policy.count_window_sec', 0],
+  ['block_policy.key_fields', ['remote_addr']],
+  ['block_policy.ipv6_network', false],
+  ['l7_flood.ipv6_network', false],
   ['bot_protection.score_threshold', DEFAULT_BOT_SCORE_THRESHOLD],
   ['bot_protection.empty_ua_block', false],
-  ['bot_protection.header_checks', true],
-  ['bot_protection.client_hints_check', true],
-  ['bot_protection.browser_impersonation_check', true],
+  ['bot_protection.header_checks', false],
+  ['bot_protection.client_hints_check', false],
+  ['bot_protection.browser_impersonation_check', false],
   ['bot_protection.block_ai_crawlers', false],
+  ['challenge.ip_rep_block_level1', false],
   ['challenge.allow_local_ips', true],
-  ['challenge.pow_difficulty', 12],
+  ['challenge.follow_mode', false],
+  ['challenge.page_status', 200],
   ...SEMANTIC_ENGINES.map((meta): readonly [string, unknown] => [`semantic_policies.${meta.key}.disabled`, false]),
   ['content_scan.enabled', false],
   ['content_scan.mode', 'block'],
@@ -224,6 +248,7 @@ const ABSENT_IS_DEFAULT: readonly (readonly [string, unknown])[] = [
   ['websocket.limits.max_text_bytes', 0],
   ['websocket.limits.max_binary_bytes', 0],
   ['websocket.limits.max_messages_per_min', 0],
+  ['websocket.limits.max_connections', 0],
   ['websocket.scan_server_frames', false],
   ['websocket.scan_binary_hashes', false]
 ];

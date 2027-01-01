@@ -82,7 +82,7 @@ export function readAppTab(search: ReadonlyURLSearchParams | string, opts: { ass
 
 /** Query parameters that belong to one tab only; dropped when leaving it. */
 const TAB_PARAMS: Partial<Record<AppTab, readonly string[]>> = {
-  decisions: ['action', 'source', 'q', 'method', 'category', 'offset'],
+  decisions: ['action', 'source', 'q', 'method', 'category', 'ip', 'request_id', 'bot', 'sign', 'signed_in', 'offset'],
 };
 
 /**

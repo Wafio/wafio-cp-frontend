@@ -96,7 +96,7 @@ describe('block policy target', () => {
     expect(html).toContain('WAFio and the server firewall');
     expect(html).toContain('The client gets 403 from WAFio on this application until the block ends.');
     expect(html).toContain('SSH included, is untouched.');
-    expect(html).toContain('Needs the host agent on the same server.');
+    expect(html).toContain('Needs the host agent on the same server, and acts only for applications in Block mode.');
     expect(html).toContain('only the WAFio block applies.');
     expect(html.match(/type="radio" name="wp-block-target"/g)).toHaveLength(2);
     expect(html).toMatch(/<input type="radio" name="wp-block-target" value="waf" checked/);
@@ -112,5 +112,52 @@ describe('block policy target', () => {
   test('the choice is disabled while repeat-offender blocking is off', async () => {
     expect(await render({ enabled: false })).toMatch(/<fieldset[^>]*disabled[^>]*>\s*<legend[^>]*>Where the block applies/);
     expect(await render({ enabled: true })).not.toMatch(/<fieldset[^>]*disabled[^>]*>\s*<legend[^>]*>Where the block applies/);
+  });
+});
+
+describe('counting on rate limits', () => {
+  const IPV6 = 'An IPv6 client can change its address inside its /64 network and start a new count.';
+  const NEVER = 'Without a counting period, an address that is refused now and then is blocked in the end.';
+  const render = (rules: Record<string, unknown>) => renderComponent(RateLimitSection, { form: WafPolicyForm.fromRules(rules) } as never);
+  const count = (html: string, part: string) => html.split(part).length - 1;
+
+  test('each enabled limit that counts IPv6 addresses one by one warns', async () => {
+    expect(count(await render({ block_policy: { enabled: true }, l7_flood: { enabled: true } }), IPV6)).toBe(2);
+    expect(count(await render({ block_policy: { enabled: true, ipv6_network: true }, l7_flood: { enabled: true, ipv6_network: true } }), IPV6)).toBe(0);
+    expect(count(await render({ block_policy: { enabled: false }, l7_flood: { enabled: false } }), IPV6)).toBe(0);
+  });
+
+  test('a block without a counting period shows Never and warns', async () => {
+    const html = await render({ block_policy: { enabled: true } });
+    expect(html).toContain('Start the count again after');
+    expect(html).toContain('placeholder="Never"');
+    expect(html).toContain(NEVER);
+    expect(await render({ block_policy: { enabled: true, count_window_sec: 86400 } })).not.toContain(NEVER);
+    expect(await render({ block_policy: { enabled: false } })).not.toContain(NEVER);
+  });
+});
+
+describe('client key', () => {
+  const FALLBACK = 'When no part of the key has a value, WAF agent 2.4.0 and later uses the client address.';
+  const NOTE = 'request_id is never filled.';
+  const render = (rules: Record<string, unknown>) => renderComponent(RateLimitSection, { form: WafPolicyForm.fromRules(rules) } as never);
+
+  test('each key field says what counts when the key has no value', async () => {
+    const html = await render({ block_policy: { key_fields: ['header:X-Api-Key'] } });
+    expect(html.split(FALLBACK)).toHaveLength(3);
+  });
+
+  test('request_id is not offered', async () => {
+    const html = await render({});
+    expect(html).toContain('Comma-separated: remote_addr, user_agent, host, or header:Header-Name.');
+    expect(html).not.toContain('request_id');
+  });
+
+  test('a stored request_id is shown, with what counts instead under its own field only', async () => {
+    const html = await render({ block_policy: { key_fields: ['request_id'] } });
+    expect(html).toContain('value="request_id"');
+    expect(html.split(NOTE)).toHaveLength(2);
+    const both = await render({ block_policy: { key_fields: ['request_id'] }, l7_flood: { enabled: true, key_fields: ['user_agent', 'request_id'] } });
+    expect(both.split(NOTE)).toHaveLength(3);
   });
 });

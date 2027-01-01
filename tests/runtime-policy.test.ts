@@ -11,12 +11,16 @@ import {
   policyMatchesEvent,
   policyMatchSummary,
   policyPlacement,
+  policySaveBody,
   policySaveTier,
   previewMatches,
+  sudoWarning,
+  policiesLosingEvents,
   traceConfigLosses,
   traceConfigSaveTier,
   validatePolicyDraft,
 } from '../src/lib/components/runtime/policy';
+import { POLICY_TEMPLATES } from '../src/lib/policyTemplates';
 import { DETECTION_FIELDS, compatibleOp, draftFromRule, draftToBody, emptyRuleDraft, formatConditions, opsForField } from '../src/lib/components/runtime/detection';
 
 function event(over: Partial<TraceEvent> = {}): TraceEvent {
@@ -61,6 +65,41 @@ function policyShell(): EnforcementPolicy {
     hit_count: 0,
   };
 }
+
+describe('a Kill policy that ends sudo', () => {
+  const warns = (over: Partial<ReturnType<typeof defaultPolicyDraft>>) => sudoWarning(defaultPolicyDraft({ action: 'kill', event_types: ['openat'], ...over }));
+
+  test.each(['/etc/shadow', '/etc/gshadow', '/etc/', 'shad', '/tmp/x, /etc/shadow', ''])('file %p: the password files', (match_filename) => {
+    expect(warns({ match_filename })).toContain('sudo, su and passwd open the password files');
+  });
+
+  test.each(['/etc/sudoers', '/etc/sudoers.d', '/etc/sudoers.d/', 'sudoers'])('file %p: sudo alone', (match_filename) => {
+    expect(warns({ match_filename })).toStartWith('sudo opens /etc/sudoers');
+  });
+
+  test('every event type, a user ID or the name of one of the three still covers it', () => {
+    expect(warns({ event_types: [], match_filename: '/etc/shadow' })).not.toBeNull();
+    expect(warns({ match_filename: '/etc/shadow', match_uid: 1000 })).not.toBeNull();
+    expect(warns({ match_filename: '/etc/shadow', match_comm: 'cat, su' })).not.toBeNull();
+  });
+
+  test.each([
+    ['Alert', { action: 'alert', match_filename: '/etc/shadow' }],
+    ['another file', { match_filename: '/etc/passwd' }],
+    ['another file under /etc', { match_filename: '/etc/shadow.bak' }],
+    ['another event', { event_types: ['execve'] }],
+    ['another process', { match_filename: '/etc/shadow', match_comm: 'cat' }],
+    ['a name that only holds su', { match_filename: '/etc/shadow', match_comm: 'su-exec', match_comm_mode: 'exact' }],
+    ['a port', { match_dest_port: '22' }],
+    ['an address', { match_dest_ip: '203.0.113.7' }],
+  ] as const)('%s: nothing to say', (_, over) => {
+    expect(warns(over as never)).toBeNull();
+  });
+
+  test('no shipped template creates one', () => {
+    expect(POLICY_TEMPLATES.filter((t) => sudoWarning({ ...defaultPolicyDraft(), match_comm_mode: 'word', ...t.policy })).map((t) => t.id)).toEqual([]);
+  });
+});
 
 describe('policy editor defaults and confirmation', () => {
   test('a new policy starts in Simulate and never needs a confirmation', () => {
@@ -260,6 +299,36 @@ describe('trace configuration tiers', () => {
     expect(traceConfigSaveTier(cfg({ event_types: ['execve'] }), cfg(), all, false)).toBe('none');
     expect(traceConfigSaveTier(cfg(), cfg({ filter_self: false }), all, true)).toBe('none');
   });
+
+  test('names the policies that lose events; one the kernel enforces loses none', () => {
+    const one = (name: string, event_types: string[], over = {}) => ({ name, event_types, enabled: true, kernel_enforce: false, action: 'kill', ...over });
+    const policies = [one('starts', ['execve']), one('network', ['connect'], { action: 'alert' }), one('any', []), one('kernel', ['execve'], { kernel_enforce: true }), one('off', ['execve'], { enabled: false })];
+    const losing = (next: TraceConfig) => policiesLosingEvents(cfg(), next, all, policies).map((policy) => policy.name);
+    expect(losing(cfg({ event_types: ['execve'] }))).toEqual(['network', 'any']);
+    expect(losing(cfg({ min_severity: 'medium' }))).toEqual(['starts', 'network', 'any']);
+    expect(losing(cfg({ enabled: false }))).toEqual(['starts', 'network', 'any']);
+    expect(losing(cfg())).toEqual([]);
+    expect(traceConfigSaveTier(cfg(), cfg({ min_severity: 'medium' }), all, true, true)).toBe('typed');
+  });
+
+  test('nothing is lost without tracing, or by a policy that asks for no less than the new minimum', () => {
+    const one = (name: string, over = {}) => ({ name, event_types: ['execve'], enabled: true, kernel_enforce: false, min_severity: 'info', ...over });
+    const policies = [one('any'), one('high', { min_severity: 'high' }), one('medium', { min_severity: 'medium' })];
+    expect(policiesLosingEvents(cfg(), cfg({ min_severity: 'medium' }), all, policies).map((p) => p.name)).toEqual(['any']);
+    expect(policiesLosingEvents(cfg({ enabled: false }), cfg({ enabled: false, event_types: ['connect'] }), all, policies)).toEqual([]);
+  });
+
+  test('a kernel policy the agent runs outside the kernel loses events like any other', () => {
+    const one = (name: string, enforcement_mode?: 'kernel' | 'downgraded') => ({ name, event_types: [], enabled: true, kernel_enforce: true, min_severity: 'info', enforcement_mode });
+    const policies = [one('held', 'kernel'), one('moved', 'downgraded'), one('unreported')];
+    expect(policiesLosingEvents(cfg(), cfg({ enabled: false }), all, policies).map((p) => p.name)).toEqual(['moved']);
+  });
+
+  test('a port on listen events alone is refused, because that event has none', () => {
+    const errors = (event_types: string[]) => validatePolicyDraft(defaultPolicyDraft({ name: 'x', event_types, match_dest_port: '4444' }));
+    expect(errors(['listen']).match_dest_port).toContain('no port');
+    expect(errors(['bind', 'listen']).match_dest_port).toBeUndefined();
+  });
 });
 
 describe('detection rule drafts', () => {
@@ -342,5 +411,12 @@ describe('detection rule drafts', () => {
     expect(draftFromRule(rule).conditions[0].value).toBe('a, b');
     expect(draftFromRule(rule).tags).toBe('t1, t2');
     expect(formatConditions(rule.conditions)).toBe('Event (syscall) name is one of (comma-separated) "a, b"');
+    expect(formatConditions([{ field: 'exe_path', op: 'in', value: ['', '/usr/bin/perl'] }])).toBe('Program path on host is one of (comma-separated) "no program path, /usr/bin/perl"');
   });
+});
+
+test('a stored policy without a coverage choice is edited and sent back as standard', () => {
+  const draft = draftFromPolicy({ id: 1, name: 'Guard files', event_types: ['openat'], action: 'kill', enabled: true } as EnforcementPolicy);
+  expect(draft.enforcement_coverage).toBe('standard');
+  expect(policySaveBody(draft, true).enforcement_coverage).toBe('standard');
 });

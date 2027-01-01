@@ -13,7 +13,8 @@
   import Switch from '#lib/components/ui/Switch.svelte';
   import type { EBPFPortPolicy, EBPFPortPolicyConfig } from '#lib/api.js';
   import PortPolicyManager from './PortPolicyManager.svelte';
-  import { MAX_PORT_SCAN_UNIQUE_PORTS, type SettingsDraft } from './settings';
+  import { formatNumber } from '#lib/format.js';
+  import { MAX_PORT_SCAN_UNIQUE_PORTS, MIN_PACKET_LIMIT, type SettingsDraft } from './settings';
 
   let {
     draft = $bindable<SettingsDraft>(),
@@ -52,6 +53,11 @@
 
   const uid = $props.id();
   const disabled = $derived(!canConfigure || saving);
+  const rate = $derived(draft.config.rate);
+  const limitDrops = $derived(rate.drop_on_limit ? 'Packets over the limit are dropped in Enforce.' : 'It only logs until Drop on limit is on.');
+  const synHint = $derived(rate.max_syn_pps ? `Counts new TCP connections of each source against Max SYN per second. ${limitDrops}` : 'Max SYN per second is 0, so this does nothing.');
+  const rateHint = $derived(rate.max_pps || rate.max_bps ? `Limits what each source sends outside of open connections. ${limitDrops}` : 'Max packets and Max bytes per second are both 0, so this does nothing.');
+  const pressure = $derived((rate as { syn_pressure_pps?: number }).syn_pressure_pps ?? 0);
   const errorCount = $derived(Object.keys(errors).length);
   const fieldId = (path: string) => `${uid}-${path.replace(/\W/g, '-')}`;
 </script>
@@ -100,7 +106,7 @@
   {#snippet modeBody()}
     <div class="toggles">
       {@render toggle(draft.config.global.enabled, (v) => (draft.config.global.enabled = v), 'Firewall enabled', 'Master switch for all XDP/TC filtering. Turning it off stops every rule on this host.')}
-      {@render toggle(draft.config.global.monitor_only, (v) => (draft.config.global.monitor_only = v), 'Monitor only', 'Evaluate and log rules without dropping packets. Turn off to enforce.')}
+      {@render toggle(draft.config.global.monitor_only, (v) => (draft.config.global.monitor_only = v), 'Monitor only', 'Evaluate and log rules without dropping packets. Turn off to enforce. Enforce also drops IP fragments, such as large DNS answers over UDP and some VPN traffic.')}
     </div>
     <p class="mode-now">
       Result:
@@ -114,14 +120,14 @@
   {#snippet protectionBody()}
     <div class="toggles">
       {@render toggle(draft.config.global.enable_conntrack, (v) => (draft.config.global.enable_conntrack = v), 'Connection tracking', 'Lets replies to connections this host opens back in. Required for ingress Deny all.')}
-      {@render toggle(draft.config.global.enable_synflood, (v) => (draft.config.global.enable_synflood = v), 'SYN flood protection', 'Detect and mitigate SYN floods.')}
-      {@render toggle(draft.config.global.enable_ratelimit, (v) => (draft.config.global.enable_ratelimit = v), 'Rate limiting', 'Per-source packet and byte rate limits (see Rate limiting below).')}
-      {@render toggle(draft.config.global.enable_geoblock, (v) => (draft.config.global.enable_geoblock = v), 'Geo-blocking', 'Drop traffic from the countries in Access rules.')}
-      {@render toggle(draft.config.global.log_allowed, (v) => (draft.config.global.log_allowed = v), 'Log allowed packets', 'Emit an event for every allowed packet (high volume).')}
-      {@render toggle(draft.config.global.log_blocked, (v) => (draft.config.global.log_blocked = v), 'Log dropped packets', 'Emit an event for every dropped or would-drop packet.')}
+      {@render toggle(draft.config.global.enable_synflood, (v) => (draft.config.global.enable_synflood = v), 'SYN flood protection', synHint)}
+      {@render toggle(draft.config.global.enable_ratelimit, (v) => (draft.config.global.enable_ratelimit = v), 'Rate limiting', rateHint)}
+      {@render toggle(draft.config.global.enable_geoblock, (v) => (draft.config.global.enable_geoblock = v), 'Geo-blocking', 'Apply the country rules in Access rules.')}
+      {@render toggle(draft.config.global.log_allowed, (v) => (draft.config.global.log_allowed = v), 'Log allowed packets', 'Emit an event for each packet an Allowlist entry lets in, and for each new connection a port rule with Allow and log lets through (host agent 2.4.0 or later; for UDP only with connection tracking on). Other allowed traffic gives no event.')}
+      {@render toggle(draft.config.global.log_blocked, (v) => (draft.config.global.log_blocked = v), 'Log dropped packets', 'Emit an event for every dropped or would-drop packet, and for SYN flood, rate limit and port scan detections that only log.')}
     </div>
     <div class="nums">
-      {@render number('global.max_payload_bytes', 'Maximum payload (bytes)', draft.config.global.max_payload_bytes, (v) => (draft.config.global.max_payload_bytes = v), '0 = no limit.', { step: 1024 })}
+      {@render number('global.max_payload_bytes', 'Maximum payload (bytes)', draft.config.global.max_payload_bytes, (v) => (draft.config.global.max_payload_bytes = v), `Largest single inbound packet, its TCP or UDP header included; not the size of a request or an upload. 0 = no limit, otherwise at least the largest packet of your network, and never under ${formatNumber(MIN_PACKET_LIMIT)}. With jumbo frames, or when the firewall runs in generic mode, use 0.`)}
     </div>
   {/snippet}
   {@render section('protections', 'Protections and logging', 'Which kernel checks run and what the agent reports.', protectionBody)}
@@ -134,17 +140,17 @@
   {#snippet rateBody()}
     <div class="nums">
       {@render number('rate.window_ms', 'Window (ms)', draft.config.rate.window_ms, (v) => (draft.config.rate.window_ms = v), '0 = agent default, otherwise 10–60,000.')}
-      {@render number('rate.max_pps', 'Max packets per second', draft.config.rate.max_pps, (v) => (draft.config.rate.max_pps = v), 'Per source; 0 = no limit.')}
-      {@render number('rate.max_bps', 'Max bytes per second', draft.config.rate.max_bps, (v) => (draft.config.rate.max_bps = v), 'Per source, in bytes; 0 = no limit.')}
-      {@render number('rate.max_syn_pps', 'Max SYN per second', draft.config.rate.max_syn_pps, (v) => (draft.config.rate.max_syn_pps = v), 'Per source; 0 = no limit.')}
+      {@render number('rate.max_pps', 'Max packets per second', draft.config.rate.max_pps, (v) => (draft.config.rate.max_pps = v), 'Per source. Counts new inbound connections, and UDP and ICMP from outside; packets of an open connection are not limited. 0 = no limit.')}
+      {@render number('rate.max_bps', 'Max bytes per second', draft.config.rate.max_bps, (v) => (draft.config.rate.max_bps = v), 'Per source, in bytes. Counts new inbound connections, and UDP and ICMP from outside; packets of an open connection are not limited. 0 = no limit.')}
+      {@render number('rate.max_syn_pps', 'Max SYN per second', draft.config.rate.max_syn_pps, (v) => (draft.config.rate.max_syn_pps = v), 'Per source, for SYN flood protection. 0 = no limit.')}
       {@render number('rate.burst_pps', 'Burst packets', draft.config.rate.burst_pps, (v) => (draft.config.rate.burst_pps = v), 'Extra packets allowed per window.')}
       {@render number('rate.burst_syn', 'Burst SYN', draft.config.rate.burst_syn, (v) => (draft.config.rate.burst_syn = v), 'Extra SYN packets allowed per window.')}
     </div>
     <div class="toggles">
-      {@render toggle(draft.config.rate.drop_on_limit, (v) => (draft.config.rate.drop_on_limit = v), 'Drop on limit', 'Drop packets over the limit; otherwise only count them.')}
+      {@render toggle(draft.config.rate.drop_on_limit, (v) => (draft.config.rate.drop_on_limit = v), 'Drop on limit', pressure ? `Drop packets over the limits above; off, they are only logged. On, SYN flood protection also refuses new connections from everyone while one processor of the host gets more than ${formatNumber(pressure)} SYN a second.` : 'Drop packets over the limits above; off, they are only logged.')}
     </div>
   {/snippet}
-  {@render section('rate', 'Rate limiting', 'Applies when Rate limiting is on under Protections and logging.', rateBody)}
+  {@render section('rate', 'Limits', 'The numbers of SYN flood protection and Rate limiting, which are switched on under Protections and logging. The window and Drop on limit belong to both.', rateBody)}
 
   {#snippet anomalyBody()}
     <div class="toggles">
@@ -154,7 +160,7 @@
       {@render toggle(draft.config.anomaly.drop_on_detect, (v) => (draft.config.anomaly.drop_on_detect = v), 'Drop on detect', 'Drop anomalous packets instead of only logging them.')}
     </div>
   {/snippet}
-  {@render section('anomaly', 'Anomaly detection', 'Malformed TCP flag combinations used by scanners.', anomalyBody)}
+  {@render section('anomaly', 'Anomaly detection', 'Malformed TCP flag combinations used by scanners. In Live packet events the reason is Protocol anomaly.', anomalyBody)}
 
   {#snippet scanBody()}
     <div class="toggles">

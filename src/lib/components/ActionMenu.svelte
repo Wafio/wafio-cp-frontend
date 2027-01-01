@@ -117,8 +117,8 @@
 <style>
   .am { position: relative; display: inline-flex; }
   .am-trigger {
-    width: 32px;
-    height: 32px;
+    width: max(32px, var(--tap-min));
+    height: max(32px, var(--tap-min));
     display: inline-grid;
     place-items: center;
     border: 1px solid var(--border-strong);

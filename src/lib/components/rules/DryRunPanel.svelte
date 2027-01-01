@@ -18,6 +18,7 @@
   import Badge from '#lib/components/ui/Badge.svelte';
   import Select from '#lib/components/ui/Select.svelte';
   import { actionTone } from '#lib/tone.js';
+  import { traceGlyph, uncertainText } from './dry-run.js';
 
   interface Props {
     canRun: boolean;
@@ -31,7 +32,7 @@
   const uid = $props.id();
 
   interface KVRow { k: string; v: string }
-  type TestOutcome = { kind: 'match' | 'nomatch' | 'error'; action?: string; message: string; trace?: string[] };
+  type TestOutcome = { kind: 'match' | 'nomatch' | 'error'; action?: string; message: string; trace?: string[]; uncertain?: string | null };
 
   const ACTION_VERB: Record<string, string> = { block: 'Block', allow: 'Allow', challenge: 'Challenge', log: 'Log' };
 
@@ -97,28 +98,22 @@
     };
     try {
       const res = await runTest(sample);
+      const uncertain = 'error' in res ? null : uncertainText(res);
       if ('error' in res) {
         result = { kind: 'error', message: res.error };
       } else if (res.matched && res.action) {
         const verb = ACTION_VERB[res.action] ?? res.action;
-        result = { kind: 'match', action: res.action, message: `Matches: the rule would ${verb.toLowerCase()} this request.`, trace: res.trace };
+        result = { kind: 'match', action: res.action, message: `Matches: the rule would ${verb.toLowerCase()} this request.`, trace: res.trace, uncertain };
       } else if (res.matched) {
-        result = { kind: 'match', message: 'Matches: the tuning effect applies to this request.', trace: res.trace };
+        result = { kind: 'match', message: 'Matches: the tuning effect applies to this request.', trace: res.trace, uncertain };
       } else {
-        result = { kind: 'nomatch', message: 'No match: the rule does not apply to this request.', trace: res.trace };
+        result = { kind: 'nomatch', message: 'No match: the rule does not apply to this request.', trace: res.trace, uncertain };
       }
     } catch (err) {
       result = { kind: 'error', message: (err as Error)?.message || 'Test request failed.' };
     } finally {
       testing = false;
     }
-  }
-
-  function traceGlyph(line: string): string {
-    const l = line.toLowerCase();
-    if (/(no match|not match|no hit|miss|fail|error)/.test(l)) return '✗';
-    if (/(match|hit|appli|skip|block|allow|log|scan|engine|tuning|rule)/.test(l)) return '✓';
-    return '•';
   }
 </script>
 
@@ -246,9 +241,9 @@
           <Select id="{uid}-ct" options={CONTENT_TYPES} bind:value={contentType} />
         </div>
         <div class="drp-group drp-span-12">
-          <label for="{uid}-body">Request body</label>
+          <label for="{uid}-request-body">Request body</label>
           <textarea
-            id="{uid}-body"
+            id="{uid}-request-body"
             class="drp-input drp-textarea"
             rows="3"
             placeholder="Optional raw request body"
@@ -274,7 +269,8 @@
             {:else}
               <Icon data={exclamationTriangle} scale={0.8} aria-hidden="true" />
             {/if}
-            <span>{result.message}</span>
+            {#if result.uncertain}<Badge tone="warning">Not certain</Badge>{/if}
+            <span>{result.message} {result.uncertain}</span>
           </div>
         {/if}
       </div>
@@ -361,15 +357,15 @@
   .drp-textarea { height: 64px; padding: var(--sp-2); resize: vertical; line-height: 1.4; }
 
   .drp-kv { display: flex; flex-direction: column; gap: var(--sp-1); }
-  .drp-kv-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) 30px; gap: var(--sp-1); align-items: center; }
+  .drp-kv-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) max(30px, var(--tap-min)); gap: var(--sp-1); align-items: center; }
   .drp-kv-k,
   .drp-kv-v { height: 30px; font-size: var(--fs-xs); }
   .drp-kv-x {
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 30px;
-    height: 30px;
+    width: max(30px, var(--tap-min));
+    height: max(30px, var(--tap-min));
     background: var(--surface-input);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius);

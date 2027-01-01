@@ -12,6 +12,10 @@ const draft: TuningDraft = {
   path: '/search',
   method: 'POST',
   skipSemantic: ['sql', 'xss'],
+  fields: [],
+  from: '203.0.113.9',
+  host: 'shop.example.com',
+  signedIn: false,
 };
 
 describe('tuning prefill', () => {

@@ -8,7 +8,10 @@
  * instead of as a toast after the request.
  */
 import type { ControlPlaneEgress, EBPFFullConfig, EBPFPortPolicyConfig, OtherProtocols } from '#lib/api.js';
-import { changeLines, firewallChangeTier, firewallState, lockoutChecks, type FirewallState, type LockoutContext } from './lockout';
+import { strictestTier } from '#lib/confirm-tiers.js';
+import { changeLines, firewallChangeTier, firewallState, lockoutChecks, MIN_PACKET_LIMIT, type FirewallState, type LockoutCheck, type LockoutContext } from './lockout';
+
+export { MIN_PACKET_LIMIT };
 
 export interface SettingsDraft {
   config: EBPFFullConfig;
@@ -31,7 +34,8 @@ export function normalizeConfig(value: unknown): EBPFFullConfig | null {
     global: { ...config.global },
     rate: { ...config.rate },
     anomaly: { ...config.anomaly },
-    port_scan: { ...DEFAULT_PORT_SCAN, ...(config.port_scan ?? {}) },
+    // A host that never had port scan detection reports zeros, which no save accepts with the switch on.
+    port_scan: config.port_scan?.window_ms || config.port_scan?.enabled ? { ...DEFAULT_PORT_SCAN, ...config.port_scan } : { ...DEFAULT_PORT_SCAN },
   };
 }
 
@@ -93,11 +97,70 @@ function isWholeNumber(value: unknown): value is number {
 export function settingsReview(baseline: SettingsDraft, draft: SettingsDraft, ctx: LockoutContext) {
   const previous = draftState(baseline);
   const next = draftState(draft);
+  const before = dropLimits(baseline.config);
+  // Tightening a limit that drops already counts; loosening it does not.
+  const tighter = dropLimits(draft.config).filter((limit) => {
+    const was = before.find((old) => old.name === limit.name);
+    return !was || limit.room.some((value, i) => value < was.room[i]);
+  });
+  const enforces = (state: FirewallState) => state.enabled && !state.monitor_only;
+  const payload = draft.config.global.max_payload_bytes;
+  // Turned on while the host enforces already: the switch to Enforce lists them itself.
+  const already = enforces(previous) && enforces(next);
+  const starts = already ? limitChecks(tighter.map((limit) => limit.label)) : [];
+  // A stored value stays saveable, so say what it does.
+  const stored: LockoutCheck[] = already && payload > 0 && payload < MIN_PACKET_LIMIT
+    ? [{ id: 'payload', status: 'warn', title: 'New SSH logins fail on this host', detail: `Maximum payload is ${payload} bytes. Set it to 0 (no limit) or to 1,500 or more.`, fix: 'settings' }]
+    : [];
   return {
     changes: changeLines(previous, next, countChanges(baseline, draft) - countChanges(previous, next)),
-    checks: lockoutChecks(previous, next, ctx),
-    tier: firewallChangeTier(previous, next),
+    checks: [...lockoutChecks(previous, next, { ...ctx, limits: droppingLimits(draft.config), maxPayload: payload }), ...starts, ...stored],
+    tier: strictestTier(firewallChangeTier(previous, next), starts.length ? 'simple' : 'none'),
   };
+}
+
+/** A check that drops by itself. `room` is what it lets through: a lower number is a tighter limit. */
+interface DropLimit {
+  name: string;
+  label: string;
+  room: number[];
+}
+
+function dropLimits({ global, rate, anomaly, port_scan: portScan }: EBPFFullConfig): DropLimit[] {
+  const limits: DropLimit[] = [];
+  const count = (n: number) => n.toLocaleString('en-US');
+  // The agent counts in windows of 1 s unless told otherwise.
+  const windowMs = rate.window_ms || 1000;
+  // Room in one window and on average in a second; 0 is no limit.
+  const room = (max: number, burst: number) => (max ? [(max * windowMs) / 1000 + burst, max + (burst * 1000) / windowMs] : [Infinity, Infinity]);
+  const extra = (burst: number) => `${burst ? `, burst ${count(burst)}` : ''}${windowMs === 1000 ? '' : `, window ${count(windowMs)} ms`}`;
+  if (global.enable_synflood && rate.drop_on_limit && rate.max_syn_pps) {
+    limits.push({ name: 'syn', label: `SYN flood protection at ${count(rate.max_syn_pps)} SYN per second${extra(rate.burst_syn)}`, room: room(rate.max_syn_pps, rate.burst_syn) });
+  }
+  if (global.enable_ratelimit && rate.drop_on_limit && (rate.max_pps || rate.max_bps)) {
+    const parts = [rate.max_pps && `${count(rate.max_pps)} packets`, rate.max_bps && `${count(rate.max_bps)} bytes`].filter(Boolean).join(' and ');
+    limits.push({ name: 'rate', label: `rate limiting at ${parts} per second${extra(rate.max_pps ? rate.burst_pps : 0)}`, room: [...room(rate.max_pps, rate.burst_pps), ...room(rate.max_bps, 0)] });
+  }
+  if (portScan?.enabled && portScan.drop_on_detect) {
+    limits.push({ name: 'scan', label: `port scan detection at ${count(portScan.max_unique_ports)} ports in ${count(portScan.window_ms)} ms`, room: [portScan.max_unique_ports, -portScan.window_ms] });
+  }
+  if (anomaly.drop_on_detect && (anomaly.detect_xmas || anomaly.detect_null || anomaly.detect_fin_only)) {
+    limits.push({ name: 'anomaly', label: 'anomaly detection', room: [] });
+  }
+  const bytes = global.max_payload_bytes;
+  if (bytes) {
+    limits.push({ name: 'payload', label: `a maximum payload of ${bytes} bytes${bytes < MIN_PACKET_LIMIT ? ', which cuts normal connections, SSH included' : ''}`, room: [bytes] });
+  }
+  return limits;
+}
+
+/** The checks of a configuration that drop packets by themselves once the host enforces. */
+export function droppingLimits(config: EBPFFullConfig): string[] {
+  return dropLimits(config).map((limit) => limit.label);
+}
+
+function limitChecks(limits: readonly string[]): LockoutCheck[] {
+  return limits.length ? [{ id: 'limits', status: 'warn', title: 'These drop more packets from now on', detail: `${limits.join('; ')}.`.replace(/^./, (c) => c.toUpperCase()) }] : [];
 }
 
 /** Values the operator did not change (`draft` equals `base`) follow the server; edited ones stay. */
@@ -183,12 +246,19 @@ export function applyDefaultPick(value: EBPFPortPolicyConfig, saved: EBPFPortPol
   );
 }
 
-/** Field errors keyed by path ("rate.window_ms"); empty when the draft is valid. */
-export function validateSettings(draft: SettingsDraft): Record<string, string> {
+/**
+ * Field errors keyed by path ("rate.window_ms"); empty when the draft is valid. Limits the host has
+ * already (`stored`) stay saveable, so an old value does not hold up another change.
+ */
+export function validateSettings(draft: SettingsDraft, stored?: SettingsDraft | null): Record<string, string> {
   const errors: Record<string, string> = {};
   const { global, rate, port_scan: portScan } = draft.config;
 
   if (!isWholeNumber(global.max_payload_bytes)) errors['global.max_payload_bytes'] = 'Enter a whole number of bytes (0 or more).';
+  else if (global.max_payload_bytes > UINT32_MAX) errors['global.max_payload_bytes'] = `Use at most ${UINT32_MAX.toLocaleString('en-US')} bytes.`;
+  else if (global.max_payload_bytes > 0 && global.max_payload_bytes < MIN_PACKET_LIMIT && global.max_payload_bytes !== stored?.config.global.max_payload_bytes) {
+    errors['global.max_payload_bytes'] = 'Use 0 for no limit, or at least the largest packet of your network and never under 1,500 bytes. A smaller limit cuts normal connections, SSH included.';
+  }
 
   for (const key of ['window_ms', 'max_pps', 'max_bps', 'max_syn_pps', 'burst_pps', 'burst_syn'] as const) {
     if (!isWholeNumber(rate[key])) errors[`rate.${key}`] = 'Enter a whole number (0 or more).';
@@ -201,6 +271,18 @@ export function validateSettings(draft: SettingsDraft): Record<string, string> {
   }
   if (!errors['rate.max_syn_pps'] && !errors['rate.burst_syn'] && rate.max_syn_pps + rate.burst_syn > UINT32_MAX) {
     errors['rate.burst_syn'] = 'Max SYN PPS plus burst exceeds the supported limit.';
+  }
+
+  if (!errors['rate.max_bps'] && rate.max_bps > UINT32_MAX) errors['rate.max_bps'] = `Use at most ${UINT32_MAX.toLocaleString('en-US')} bytes.`;
+  // The agent counts whole packets in a window: a limit that comes to less than one stops every new connection.
+  const old = stored?.config.rate;
+  for (const [max, burst] of [['max_pps', 'burst_pps'], ['max_bps', null], ['max_syn_pps', 'burst_syn']] as const) {
+    if (errors[`rate.${max}`] || errors[`rate.${burst}`] || errors['rate.window_ms'] || !rate[max]) continue;
+    const extra = burst ? rate[burst] : 0;
+    if (old && old[max] === rate[max] && old.window_ms === rate.window_ms && extra === (burst ? old[burst] : 0)) continue;
+    const inWindow = Math.floor((rate[max] * (rate.window_ms || 1000)) / 1000);
+    if (max === 'max_bps' && inWindow < MIN_PACKET_LIMIT) errors['rate.max_bps'] = `This leaves room for ${inWindow.toLocaleString('en-US')} bytes in a window, less than one packet. Use a larger number or a longer window.`;
+    else if (inWindow + extra < 1) errors[`rate.${max}`] = 'This comes to 0 in a window, which would stop every new connection. Use a larger number or a longer window.';
   }
 
   if (portScan.enabled) {

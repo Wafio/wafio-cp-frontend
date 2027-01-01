@@ -15,6 +15,7 @@
   import Button from '#lib/components/ui/Button.svelte';
   import DateTime from '#lib/components/ui/DateTime.svelte';
   import Alert from '#lib/components/ui/Alert.svelte';
+  import ProgramPath from '#lib/components/runtime/ProgramPath.svelte';
 
   let {
     groups,
@@ -62,6 +63,10 @@
     <Button variant="secondary" size="sm" onclick={onrefresh} loading={loading} disabled={loading}>{loading ? 'Refreshing…' : 'Refresh'}</Button>
   </div>
 
+  {#if groups.some((group) => group.kind === 'incident')}
+    <p class="help">An incident is behaviour to check, not proof of an attack: review it, mark a program you expect as known, {groups.some((group) => group.key.endsWith(':behaviour')) ? 'accept what a service normally does, ' : ''}or resolve it.</p>
+  {/if}
+
   {#if error}
     <div class="notice-wrap"><Alert tone="error" compact message={`The attention queue failed to load: ${error}. Rows shown may be out of date.`} /></div>
   {/if}
@@ -91,8 +96,10 @@
         <li class="group">
           <div class="sev"><Badge tone={severityTone(group.severity)}>{severityText(group.severity)}</Badge></div>
           <div class="body">
-            <p class="title">{group.title}</p>
-            <p class="summary">{group.summary}</p>
+            <p class="title literal">{group.title}</p>
+            <p class="summary literal">{group.summary}</p>
+            {#if group.count === 1 && group.items[0]?.program}<ProgramPath {...group.items[0].program} label="Path of one event" />{/if}
+            {#if group.mitre}<p class="seen">{group.mitre}</p>{/if}
             {#if group.lastObserved}
               <p class="seen"><time datetime={group.lastObserved} title={formatDateTime(group.lastObserved, { seconds: true })}>Last observed {formatRelative(group.lastObserved)}</time></p>
             {/if}
@@ -103,7 +110,8 @@
                   {#each group.items as item (item.id)}
                     <li>
                       <Badge tone={severityTone(item.severity)}>{severityText(item.severity)}</Badge>
-                      <a href={item.href}>{item.label}</a>
+                      <a class="literal" href={item.href}>{item.label}</a>
+                      {#if item.program}<span class="item-path"><ProgramPath {...item.program} label="Path of one event" /></span>{/if}
                       <span class="item-detail">{item.detail}</span>
                       {#if item.dueAt}<span class="item-detail">Expires <DateTime value={item.dueAt} /></span>{/if}
                       {#if item.observedAt}<time class="item-detail" datetime={item.observedAt} title={formatDateTime(item.observedAt, { seconds: true })}>{formatRelative(item.observedAt)}</time>{/if}
@@ -155,6 +163,7 @@
   h2 { font-size: var(--fs-md); font-weight: var(--fw-semibold); margin: 0 0 var(--sp-1); display: flex; align-items: baseline; gap: var(--sp-2); flex-wrap: wrap; }
   .head p { margin: 0; font-size: var(--fs-xs); color: var(--text-muted); }
   .count { font-size: var(--fs-xs); font-weight: 400; color: var(--text-muted); }
+  .help { margin: 0; padding: 0 var(--sp-5) var(--sp-3); font-size: var(--fs-sm); color: var(--text-secondary); }
   .notice-wrap { padding: 0 var(--sp-5) var(--sp-3); }
   .empty { padding: var(--sp-5); text-align: center; color: var(--text-secondary); font-size: var(--fs-sm); border-top: 1px solid var(--border); margin: 0; }
   .empty p { margin: 0; }
@@ -171,6 +180,7 @@
   .items li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); padding: var(--sp-2) 0; border-top: 1px solid var(--border); }
   .items a { color: var(--accent-dim); overflow-wrap: anywhere; }
   .item-detail { font-size: var(--fs-xs); color: var(--text-muted); overflow-wrap: anywhere; }
+  .item-path { flex-basis: 100%; min-width: 0; }
   .act { align-self: center; }
   .provenance { border-top: 1px solid var(--border); }
   .provenance summary { padding: var(--sp-3) var(--sp-5); font-size: var(--fs-sm); color: var(--text-secondary); cursor: pointer; }
@@ -186,6 +196,6 @@
     .group { grid-template-columns: minmax(0, 1fr); padding: var(--sp-4); }
     .act { align-self: start; }
     .sources { grid-template-columns: minmax(0, 1fr); }
-    .notice-wrap { padding: 0 var(--sp-4) var(--sp-3); }
+    .help, .notice-wrap { padding: 0 var(--sp-4) var(--sp-3); }
   }
 </style>

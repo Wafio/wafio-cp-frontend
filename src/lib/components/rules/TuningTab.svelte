@@ -8,7 +8,7 @@
   import plus from 'svelte-awesome/icons/plus';
   import Button from '#lib/components/ui/Button.svelte';
   import ConditionRow from './ConditionRow.svelte';
-  import SemanticEngineToggles from './SemanticEngineToggles.svelte';
+  import TuningTarget from './TuningTarget.svelte';
   import Switch from '#lib/components/ui/Switch.svelte';
   import SegmentedRadio from './SegmentedRadio.svelte';
   import Alert from '#lib/components/ui/Alert.svelte';
@@ -16,12 +16,15 @@
   import { emptyConditionRow, LOG_ONLY_HINT, LOG_ONLY_LABEL, type TuningFormState } from './registry';
   import { tuningTurnsInspectionOff } from './rule-risk';
   import { TUNING_INSPECTION_OFF_TEXT } from '#lib/inspection.js';
+  import { targetPartsText } from '#lib/waf-config.js';
 
   interface Props {
     tuning: TuningFormState;
+    /** What is no longer checked is already shown above (a rule from a decision). */
+    quiet?: boolean;
   }
 
-  let { tuning = $bindable() }: Props = $props();
+  let { tuning = $bindable(), quiet = false }: Props = $props();
 
   const uid = $props.id();
 
@@ -41,9 +44,11 @@
     tuningTurnsInspectionOff({
       scope: { logic: 'and', conditions: [] },
       target: { components: [], match: 'exact' },
-      effect: { skip_semantic: tuning.skipSemantic, scan_mode: tuning.scanMode },
+      effect: tuning.target === 'fields' ? {} : { skip_semantic: tuning.skipSemantic, scan_mode: tuning.scanMode },
     }),
   );
+
+  const paths = $derived(tuning.scopeConditions.filter((c) => c.fieldType === 'path' && !c.negate).map((c) => c.value));
 
   function addScopeCondition() {
     tuning.scopeConditions = [...tuning.scopeConditions, emptyConditionRow(false)];
@@ -79,14 +84,19 @@
       <h3 class="tt-title" id="{uid}-effect">Effect</h3>
       <span class="tt-note">At least one effect is required.</span>
     </header>
+    {#if tuning.storedParts.length > 0}
+      <Alert tone="warning" compact message={`${targetPartsText(tuning.storedParts)} To cover fewer requests, add conditions above.`} />
+    {/if}
     {#if inspectionOff}<Alert tone="warning" compact message={TUNING_INSPECTION_OFF_TEXT} />{/if}
-    <SemanticEngineToggles bind:value={tuning.skipSemantic} />
-    <div class="tt-field">
-      <label for="{uid}-scan">Scan mode</label>
-      <Select id="{uid}-scan" options={SCAN_MODES} bind:value={tuning.scanMode} aria-describedby="{uid}-scan-hint" />
-      <span class="tt-note" id="{uid}-scan-hint">When several tuning rules match, the first one with a scan mode (by priority) sets it.</span>
-    </div>
-    <Switch bind:checked={tuning.logOnly} label={LOG_ONLY_LABEL} hint={LOG_ONLY_HINT} />
+    <TuningTarget bind:target={tuning.target} bind:fields={tuning.fields} bind:engines={tuning.skipSemantic} logOnly={tuning.logOnly} {paths} {quiet} />
+    {#if tuning.target === 'request'}
+      <div class="tt-field">
+        <label for="{uid}-scan">Scan mode</label>
+        <Select id="{uid}-scan" options={SCAN_MODES} bind:value={tuning.scanMode} aria-describedby="{uid}-scan-hint" />
+        <span class="tt-note" id="{uid}-scan-hint">When several tuning rules match, the first one with a scan mode (by priority) sets it.</span>
+      </div>
+      <Switch bind:checked={tuning.logOnly} label={LOG_ONLY_LABEL} hint={LOG_ONLY_HINT} />
+    {/if}
   </section>
 </div>
 

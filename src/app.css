@@ -125,6 +125,9 @@
   /* Spacing scale */
   --sp-1: 4px;  --sp-2: 8px;  --sp-3: 12px; --sp-4: 16px;
   --sp-5: 24px; --sp-6: 32px; --sp-7: 48px; --sp-8: 64px;
+  /* Touch targets: nothing on desktop, set for phones at the end of this file. */
+  --tap-min: 0px;
+  --tap-box: 0px;
   /* Type scale */
   --fs-xs: 0.75rem;   --fs-sm: 0.8125rem; --fs-base: 0.875rem;
   --fs-md: 1rem;      --fs-lg: 1.25rem;   --fs-xl: 1.5rem;    --fs-2xl: 1.75rem;
@@ -271,6 +274,9 @@ code, pre {
   font-family: var(--font-mono);
   font-size: 0.9em;
 }
+
+/* A name that a server reports reads in the order it is stored, whatever letters it holds. */
+.literal { direction: ltr; unicode-bidi: bidi-override; }
 
 pre {
   background: var(--bg-tertiary);
@@ -597,3 +603,12 @@ pre {
 :where(.table-wrap, .table-container) { overscroll-behavior-x: contain; }
 :where(.back-link) { font-size: .8125rem; }
 ::selection { background: var(--accent-soft); color: var(--text-primary); }
+
+/* On a phone a control is at least 2.75rem (44px) high. :where() has no specificity, so a component that gives a
+   control its own size writes it as max(<size>, var(--tap-min)). A checkbox inside a label is pressed by the label. */
+@media (max-width: 640px) {
+  :root { --tap-min: 2.75rem; --tap-box: 1.5rem; }
+  :where(button, summary, select, a.btn, a.btn-primary, a.btn-outline, input:not([type='checkbox'], [type='radio'], [type='range']),
+    label:has(> input:is([type='checkbox'], [type='radio']))) { min-height: var(--tap-min); align-content: center; }
+  :where(input[type='checkbox'], input[type='radio']) { width: var(--tap-box); height: var(--tap-box); }
+}

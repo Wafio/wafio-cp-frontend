@@ -1,6 +1,6 @@
 <!--
   DetectionRuleEditor: create or edit a detection (ingest) rule in a drawer.
-  Opened from Policies → Detection, from a Triage group ("Suppress…") or an
+  Opened from Policies → Detection, from a Triage group ("Mark as known program…") or an
   Explore event, optionally with a prefilled draft. Unsaved edits are
   guarded (Escape, ×, backdrop, navigation). Built-in rules are not edited
   here.
@@ -16,6 +16,7 @@
   import Select from '#lib/components/ui/Select.svelte';
   import Switch from '#lib/components/ui/Switch.svelte';
   import {
+    DEFAULT_PRIORITY,
     DETECTION_ACTIONS,
     DETECTION_FIELDS,
     SEVERITY_LEVELS,
@@ -24,6 +25,9 @@
     draftToBody,
     emptyRuleDraft,
     opsForField,
+    builtinShadowWarning,
+    priorityForAction,
+    type ConditionDraft,
     type DetectionRuleDraft,
   } from './detection';
 
@@ -46,7 +50,7 @@
     /** Rule being edited; null creates a rule. */
     rule?: DetectionRule | null;
     /** Draft to start from (e.g. an exception prefilled from incidents). */
-    prefill?: { draft: DetectionRuleDraft; warning?: string; context?: string } | null;
+    prefill?: { draft: DetectionRuleDraft; warning?: string; context?: string; title?: string } | null;
     canConfigure?: boolean;
     onclose: () => void;
     onsaved: (rule: DetectionRule) => void;
@@ -100,6 +104,7 @@
     if (action === 'escalate' && draft.severity_override === null) draft.severity_override = 3;
     if (action === 'downgrade' && draft.severity_override === null) draft.severity_override = 1;
     if (action !== 'escalate' && action !== 'downgrade') draft.severity_override = null;
+    draft.priority = priorityForAction(draft, action);
   }
 
   function changeField(index: number, field: string) {
@@ -111,7 +116,7 @@
   async function save() {
     if (!canConfigure || saving) return;
     serverError = null;
-    const result = draftToBody(draft);
+    const result = draftToBody(draft, rule);
     formError = result.error ?? null;
     conditionErrors = result.conditionErrors;
     if (!result.body) return;
@@ -129,14 +134,21 @@
 
   const uid = $props.id();
 
-  function describedBy(index: number, field: string) {
-    return [field === 'args' && `${uid}-cond-${index}-hint`, conditionErrors[index] && `${uid}-cond-${index}`].filter(Boolean).join(' ') || undefined;
+  function conditionHint({ field, op }: ConditionDraft): string {
+    if (field === 'comm') return 'The process that acts. When a program starts, that is still the one that starts it; use File path for the new program.';
+    if (field === 'args') return 'The new path of a renamed file. Only rename events carry it.';
+    if (field === 'exe_path' && (op === 'neq' || op === 'not_in')) return 'A program whose path is not confirmed on the host does not match this condition, so the rule skips it.';
+    return '';
+  }
+
+  function describedBy(index: number, condition: ConditionDraft) {
+    return [conditionHint(condition) && `${uid}-cond-${index}-hint`, conditionErrors[index] && `${uid}-cond-${index}`].filter(Boolean).join(' ') || undefined;
   }
 </script>
 
 <Drawer
   {open}
-  title={isEdit ? (canConfigure ? 'Edit detection rule' : 'Detection rule') : 'New detection rule'}
+  title={isEdit ? (canConfigure ? 'Edit detection rule' : 'Detection rule') : (prefill?.title ?? 'New detection rule')}
   size="lg"
   dirty={dirty.isDirty}
   ondiscard={() => dirty.reset()}
@@ -152,6 +164,7 @@
   >
     <p class="context">
       Evaluated when events arrive from {hostLabel || 'this host'}, in priority order; all conditions must match.
+      The first rule that matches decides, and later rules are not read. A rule at {DEFAULT_PRIORITY} runs after nearly all built-in rules: give Escalate a lower number when a built-in rule matches the same events. A Tag rule with a lower number adds its tag, but the built-in rule is then not read, and the event does not get the severity it would set.
       {#if prefill?.context}{prefill.context}{/if}
     </p>
     {#if prefill?.warning}<Alert tone="warning" message={prefill.warning} />{/if}
@@ -196,6 +209,8 @@
       </label>
     </div>
 
+    {#if builtinShadowWarning(draft)}<Alert tone="warning" compact message={builtinShadowWarning(draft)} />{/if}
+
     <fieldset class="conditions">
       <legend class="label">Conditions <span class="hint">(all must match)</span></legend>
       {#each draft.conditions as condition, index (index)}
@@ -214,12 +229,12 @@
               class="input"
               bind:value={condition.value}
               aria-invalid={conditionErrors[index] ? 'true' : undefined}
-              aria-describedby={describedBy(index, condition.field)}
+              aria-describedby={describedBy(index, condition)}
               placeholder={condition.op === 'in' || condition.op === 'not_in' ? 'a, b, c' : ''}
             />
           </label>
           <Button variant="ghost" size="sm" disabled={draft.conditions.length <= 1} aria-label={`Remove condition ${index + 1}`} onclick={() => removeCondition(index)}>Remove</Button>
-          {#if condition.field === 'args'}<p class="hint" id="{uid}-cond-{index}-hint">The new path of a renamed file. Only rename events carry it.</p>{/if}
+          {#if conditionHint(condition)}<p class="hint" id="{uid}-cond-{index}-hint">{conditionHint(condition)}</p>{/if}
           {#if conditionErrors[index]}<p class="error" id="{uid}-cond-{index}">{conditionErrors[index]}</p>{/if}
         </div>
       {/each}

@@ -267,7 +267,7 @@ describe('the confirm before a folder is served', () => {
   test('says that the folder becomes public, and for Not found that the application gets nothing', () => {
     const text = staticRootConfirmText('app');
     expect(text).toBe("Every file in this folder and the folders below it becomes public at the same path on this application's host names. Check that it holds no backups, exports or private uploads.");
-    expect(staticRootConfirmText('not_found')).toBe(`${text} Your application stops receiving requests.`);
+    expect(staticRootConfirmText('not_found')).toBe(`${text} Your application then receives only requests that ask for an upgrade, such as WebSocket.`);
   });
 });
 

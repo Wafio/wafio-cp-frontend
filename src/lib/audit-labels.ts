@@ -44,7 +44,10 @@ const LABELS: Readonly<Record<string, string>> = {
   'member.joined_by_invite': 'Joined from an invitation',
   'correlation.rule_created': 'Created a correlation rule',
   'correlation.rule_updated': 'Updated a correlation rule',
-  'correlation.rule_deleted': 'Deleted a correlation rule'
+  'correlation.rule_deleted': 'Deleted a correlation rule',
+  'behaviour.accepted': 'Accepted as normal for a service',
+  'behaviour.accept_removed': 'Took back an accepted entry of a service',
+  'waf.connection_limit_updated': 'Changed the connection limit of a WAF agent'
 };
 
 /** Readable label of an audit action, e.g. "user.login" → "Signed in". */
@@ -72,6 +75,6 @@ export const PROJECT_AUDIT_CATEGORIES = [
   { id: 'agent', label: 'Agents', action: 'agent.' },
   { id: 'host', label: 'Hosts', action: 'host.' },
   { id: 'firewall', label: 'Firewall', action: 'firewall.' },
-  { id: 'runtime', label: 'Runtime security', action: 'trace.,incident.,correlation.' },
+  { id: 'runtime', label: 'Runtime security', action: 'trace.,incident.,correlation.,behaviour.' },
   { id: 'credential', label: 'Credentials', action: 'credential.' },
 ];

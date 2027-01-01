@@ -14,7 +14,7 @@
   let { form, readonly = false }: { form: WafPolicyForm; readonly?: boolean } = $props();
 </script>
 
-<PolicySection id="integrations" title="SIEM delivery" description="Send BLOCK and LOG events as JSON to a webhook for your SIEM or log collector." {form}>
+<PolicySection id="integrations" title="SIEM delivery" description="Send the BLOCK and LOG decisions of the WAF policy as JSON to a webhook for your SIEM or log collector. Refusals by IP reputation, the browser check, a broken path and WebSocket events are only under Decisions. For an application in Monitor mode the event says block, and the request was forwarded." {form}>
   <div class="wp-stack">
     <Switch bind:checked={form.draft.siem.enabled} id={fieldId('siem.enabled')} disabled={readonly} label="Send events to a webhook" />
     <Field label="Webhook URL" hint="http or https URL that receives a POST per event. Masked because it often carries a token." error={form.error('siem.webhookUrl')} id={fieldId('siem.webhookUrl')} required={form.draft.siem.enabled}>

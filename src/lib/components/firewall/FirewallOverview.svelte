@@ -93,12 +93,14 @@
 
   const rangeItems = $derived.by((): KpiItem[] => {
     if (!analytics) return [];
-    const delta = analytics.total_current - analytics.total_previous;
+    const total = dropsSummary ? dropsTotal : analytics.total_current;
+    const delta = total - analytics.total_previous;
     const previous = range === 'all' ? undefined
       : analytics.total_previous > 0 ? `${delta >= 0 ? '+' : '−'}${formatNumber(Math.abs(delta))} vs previous period`
       : 'no drops in the previous period';
     return [
-      { label: 'Drops', value: formatNumber(analytics.total_current), detail: previous },
+      // The total of the live summary, so the tile agrees with Drops by reason below.
+      { label: 'Drops', value: formatNumber(total), detail: previous },
       { label: 'Blocked sources', value: formatNumber(analytics.unique_ips), detail: 'unique source addresses' },
       { label: 'Countries', value: formatNumber(analytics.countries_count), detail: 'origins of dropped traffic' },
       { label: 'Active rules', value: formatNumber(analytics.active_rules), detail: 'on this host' },
@@ -170,7 +172,13 @@
   {#if analyticsError}<InlineError message={analyticsError} onretry={onretryanalytics} />{/if}
 
   {#if rangeItems.length}
+    {#if analytics?.generated_at}
+      <p class="fw-muted ov-since">As of <DateTime value={analytics.generated_at} />{dropsSummary ? '. The Drops total is read live.' : ''}</p>
+    {/if}
     <KpiStrip label="Selected time range" items={rangeItems} />
+    <p class="fw-muted ov-since">
+      Drops by anomaly detection and by Maximum payload are not counted here; Live packet events shows them.
+    </p>
   {/if}
 
   {#if liveItems.length}
@@ -249,6 +257,7 @@
   <section class="fw-panel" aria-labelledby="fw-top-title">
     <div class="fw-panel-head">
       <h2 id="fw-top-title">Top sources of dropped traffic</h2>
+      {#if analytics?.generated_at}<span class="fw-muted ov-since">As of <DateTime value={analytics.generated_at} /></span>{/if}
       <Button variant="ghost" size="sm" onclick={onreloadtopips} disabled={topIPsLoading} aria-label="Reload top sources"><Icon data={refresh} scale={0.8} /> Reload</Button>
     </div>
     <DataTable

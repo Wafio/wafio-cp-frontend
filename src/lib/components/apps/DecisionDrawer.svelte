@@ -4,6 +4,7 @@
   needs next:
   - Tune false positive → Custom rules with a tuning rule prefilled;
   - Block IP → an app custom rule (simple confirmation);
+  - This was a real visitor → the address is let past the bot score for 24 hours;
   - Copy as cURL;
   - Show decisions from this IP (feed filter).
   Every value is rendered as text (no {@html}).
@@ -11,8 +12,8 @@
 <script lang="ts">
   import { countryFlag } from '#lib/geo.js';
   import { base } from '#lib/paths.js';
-  import { createCustomRule, type WAFDecisionRow } from '#lib/api.js';
-  import { Alert, Badge, Button, ConfirmModal, DateTime, Drawer } from '#lib/components/ui/index.js';
+  import { createCustomRule, letVisitorIn, type WAFDecisionRow } from '#lib/api.js';
+  import { Alert, Badge, Button, ConfirmModal, DateTime, Drawer, InlineError } from '#lib/components/ui/index.js';
   import WAFDecisionFeedback from '#lib/components/WAFDecisionFeedback.svelte';
   import { actionTone, strengthTone } from '#lib/tone.js';
   import { formatBytes, formatDuration } from '#lib/format.js';
@@ -28,8 +29,9 @@
     isScriptIncomplete,
     tuningDraftFromDecision,
     tuningRuleHref,
+    unnamedFieldNote,
   } from './decision-actions';
-  import { actionLabel, analyzeMethodLabel, coverageGapNote, coverageLabel, engineLabel, enginesLogOnlyOf, enginesOffOf, gapFlags, inspectionGapNote, logOnlyNote, RULE_COVERAGE_FLAGS, ruleCoverageNote, SCRIPT_COVERAGE_FLAGS, scriptIncompleteNote, statusLabel, strengthLabel } from './decision-format';
+  import { actionLabel, analyzeMethodLabel, botSignLines, canLetIn, headerSignsNote, parseBotSigns, coverageGapNote, coverageLabel, engineLabel, enginesLogOnlyOf, enginesOffOf, gapFlags, inspectionGapNote, logOnlyNote, RULE_COVERAGE_FLAGS, ruleCoverageNote, SCRIPT_COVERAGE_FLAGS, scriptIncompleteNote, statusLabel, strengthLabel } from './decision-format';
 
   let {
     decision,
@@ -55,6 +57,7 @@
   const d = $derived(decision);
   const live = $derived(Boolean(d && d.id === 0));
   const tunable = $derived(d ? canTuneDecision(d) : false);
+  const unnamedField = $derived(d ? unnamedFieldNote(d) : null);
   const tuneHref = $derived(d && tunable ? tuningRuleHref(base, projectId, tuningDraftFromDecision(d, appId)) : '');
   const curlReason = $derived(d ? curlUnavailableReason(d) : null);
   // Gap flags only. Switched-off engines have their own line.
@@ -70,6 +73,29 @@
   const scriptIncomplete = $derived(d ? isScriptIncomplete(d) : false);
   // Flags that mean part of the request was not scanned; script and custom rule flags say what a rule did not do.
   const scanGapFlags = $derived(flags.filter((flag) => !SCRIPT_COVERAGE_FLAGS.includes(flag) && !RULE_COVERAGE_FLAGS.includes(flag)));
+
+  const botSigns = $derived(parseBotSigns(d?.bot_signs));
+  const botData = $derived(Boolean(d && ((d.bot_score ?? 0) > 0 || d.bot_signs || d.good_bot)));
+  const headerNote = $derived(headerSignsNote(botSigns));
+  // Two colons and no dot: an IPv6 address, not an address with a port or an IPv4-mapped one.
+  const ipv6 = $derived(/^[^.]*:[^.]*:[^.]*$/.test(d?.remote_addr ?? ''));
+
+  // "This was a real visitor", for the decision it was asked about only.
+  const decisionKey = $derived(d ? `${d.id}/${d.recorded_at}` : '');
+  let letInOpen = $state(false);
+  let lettingIn = $state(false);
+  let letInResult = $state<{ key: string; until: string; error: string } | null>(null);
+  const letInState = $derived(letInResult?.key === decisionKey ? letInResult : null);
+
+  async function letIn() {
+    if (!d || !canConfigure || lettingIn) return;
+    const key = decisionKey;
+    lettingIn = true;
+    const result = await letVisitorIn(projectId, appId, d.id, d.recorded_at);
+    lettingIn = false;
+    letInOpen = false;
+    letInResult = { key, until: result.data?.until ?? '', error: result.error ? result.error.error || 'Could not let the address in.' : '' };
+  }
 
   let blockOpen = $state(false);
   let blocking = $state(false);
@@ -119,7 +145,7 @@
 
       <div class="dd-actions" role="group" aria-label="Decision actions">
         {#if tunable}
-          <Button variant="secondary" size="sm" href={tuneHref} disabled={!canConfigure} title={canConfigure ? 'Open Custom rules with a tuning rule for this path and parameter' : 'Member access required'}>Tune false positive</Button>
+          <Button variant="secondary" size="sm" href={tuneHref} disabled={!canConfigure} title={canConfigure ? 'Open a new tuning rule for this decision; you check it before saving' : 'Member access required'}>Tune false positive</Button>
         {/if}
         {#if scriptIncomplete}
           <Button variant="secondary" size="sm" href="{base}/projects/{encodeURIComponent(projectId)}/rules" title="Open the Custom rules of this project; script rules are listed there">Script rules</Button>
@@ -159,9 +185,45 @@
         </dl>
       </section>
 
+      {#if botData}
+        <section class="dd-section" aria-labelledby="dd-bot">
+          <h3 id="dd-bot">Bad bot protection</h3>
+          <dl class="dd-grid">
+            <div><dt>Score</dt><dd><span class="mono">{d.bot_score ?? 0}</span><span class="dd-muted dd-block">From 50 the browser check, from 100 refused where blocking is on.</span></dd></div>
+            <div><dt>Signed in</dt><dd>{d.signed_in ? 'Yes' : 'No'}</dd></div>
+            {#if d.good_bot}<div class="span-2"><dt>Good bot</dt><dd class="wrap">{d.good_bot}</dd></div>{/if}
+            <div class="span-2">
+              <dt>Signs</dt>
+              <dd>
+                {#if botSigns.length}
+                  <ul class="dd-signs">
+                    {#each botSignLines(botSigns, d.user_agent) as line, i (i)}<li>{line}</li>{/each}
+                  </ul>
+                  {#if headerNote}<span class="dd-muted dd-block">{headerNote}</span>{/if}
+                {:else}
+                  None
+                {/if}
+              </dd>
+            </div>
+          </dl>
+          {#if canLetIn(d)}
+            <div role="status">
+              {#if letInState?.until}
+                <p class="dd-note"><code>{d.remote_addr}</code> is let in until <DateTime value={letInState.until} />. The decision is marked as a false positive.</p>
+              {:else}
+                <Button variant="secondary" size="sm" disabled={!canConfigure} onclick={() => (letInOpen = true)}>This was a real visitor</Button>
+                <p class="dd-note">{canConfigure ? 'Lets the address past the bad bot protection for 24 hours.' : 'Members and owners of the project can let the address in.'}</p>
+              {/if}
+            </div>
+            {#if letInState?.error}<InlineError message={letInState.error} />{/if}
+          {/if}
+        </section>
+      {/if}
+
       <section class="dd-section" aria-labelledby="dd-detection">
         <h3 id="dd-detection">Detection</h3>
         {#if gap}<Alert tone="info" compact message={inspectionGapNote()} />{/if}
+        {#if tunable && unnamedField}<Alert tone="info" compact message={unnamedField} />{/if}
         {#if scriptIncomplete}<Alert tone="info" compact message={scriptIncompleteNote()} />{/if}
         <dl class="dd-grid">
           <div><dt>Detection method</dt><dd>{analyzeMethodLabel(d.analyze_method)}</dd></div>
@@ -233,7 +295,7 @@
       </section>
 
       <section class="dd-section">
-        {#key `${d.id}/${d.recorded_at}`}
+        {#key `${decisionKey}/${letInState?.until ?? ''}`}
           <WAFDecisionFeedback {projectId} {appId} decisionId={d.id} recordedAt={d.recorded_at} />
         {/key}
       </section>
@@ -241,6 +303,7 @@
       <section class="dd-section" aria-labelledby="dd-ids">
         <h3 id="dd-ids">Identifiers</h3>
         <dl class="dd-grid">
+          {#if d.request_id}<div><dt>Request ID</dt><dd class="mono wrap">{d.request_id}</dd></div>{/if}
           <div><dt>Decision</dt><dd class="mono">{d.id ? `#${d.id}` : 'Live (not stored)'}</dd></div>
           <div><dt>Agent</dt><dd class="mono wrap">{d.agent_id || 'n/a'}</dd></div>
           <div class="span-2"><dt>Application</dt><dd class="mono wrap">{d.app_id || appId}</dd></div>
@@ -262,6 +325,18 @@
   <p class="dd-confirm">Adds an enabled custom rule to this application that blocks every request from <code>{d?.remote_addr}</code>. Remove or disable it on Custom rules. Clients behind a shared address (NAT, proxy) are blocked too.</p>
 </ConfirmModal>
 
+<ConfirmModal
+  open={letInOpen}
+  tone="warning"
+  title="Let this visitor in?"
+  confirmLabel="Let in for 24 hours"
+  loading={lettingIn}
+  onconfirm={() => void letIn()}
+  onclose={() => (letInOpen = false)}
+>
+  <p class="dd-confirm">For 24 hours the bad bot protection neither checks nor refuses <code>{d?.remote_addr}</code>, and also everybody else behind this address.{#if ipv6} An IPv6 address is let in with its whole /64 network.{/if} Rate limits, the detection engines and your rules still apply.</p>
+</ConfirmModal>
+
 <style>
   .dd { display: flex; flex-direction: column; gap: var(--sp-5); min-width: 0; }
   .dd-summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
@@ -271,6 +346,9 @@
   .dd-curl textarea { width: 100%; font-family: var(--font-mono); font-size: var(--fs-xs); background: var(--bg-code); color: var(--text-primary); border: 1px solid var(--border-strong); border-radius: var(--radius); padding: var(--sp-2); }
   .dd-note, .dd-muted { margin: 0; font-size: var(--fs-sm); color: var(--text-muted); }
   .dd-block { display: block; margin-top: var(--sp-1); }
+  .dd-signs { margin: 0; padding-left: var(--sp-5); }
+  .dd-note code { font-family: var(--font-mono); color: var(--text-primary); }
+  @media (max-width: 640px) { [role='status'] :global(.btn) { min-height: 2.75rem; } }
   .dd-section { display: flex; flex-direction: column; gap: var(--sp-2); border-top: 1px solid var(--border); padding-top: var(--sp-4); min-width: 0; }
   .dd-section h3 { margin: 0; font-size: var(--fs-sm); color: var(--text-muted); }
   .dd-section h4 { margin: var(--sp-2) 0 0; font-size: var(--fs-sm); color: var(--text-secondary); }

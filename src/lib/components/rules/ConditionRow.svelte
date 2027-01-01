@@ -29,6 +29,8 @@
 
   let { cond = $bindable(), onremove, rowId, action = undefined }: Props = $props();
 
+  const isRegex = $derived(cond.operator === 'matches' || cond.operator === 'regex');
+
   const uid = $props.id();
   let fxOpen = $state(false);
   let rowEl: HTMLElement | null = $state(null);
@@ -105,10 +107,11 @@
     <button
       type="button"
       class="crow-tgl"
+      disabled={isRegex}
       onclick={() => (cond.caseSensitive = !cond.caseSensitive)}
-      aria-pressed={cond.caseSensitive}
+      aria-pressed={isRegex || cond.caseSensitive}
       aria-label={`Condition ${rowId}: case-sensitive`}
-      title={cond.caseSensitive ? 'Case-sensitive comparison' : 'Case-insensitive comparison (default)'}
+      title={isRegex || cond.caseSensitive ? 'Case-sensitive comparison' : 'Case-insensitive comparison (default)'}
     >
       Aa
     </button>
@@ -136,7 +139,7 @@
     />
     {#if cond.transforms.length > 0}
       <ol class="crow-chips" aria-label={`Condition ${rowId} transforms, applied in order`}>
-        {#each cond.transforms as t (t)}
+        {#each cond.transforms as t, i (i)}
           <li class="crow-chip">
             {t}
             <button type="button" class="crow-chip-x" aria-label={`Remove transform ${t}`} onclick={() => toggleTransform(t)}>×</button>
@@ -149,6 +152,21 @@
   <button type="button" class="crow-del" title="Remove condition" aria-label={`Remove condition ${rowId}`} onclick={onremove}>
     <Icon data={trash} scale={0.85} aria-hidden="true" />
   </button>
+
+  {#if isRegex}
+    <p class="crow-note">A regex is always case-sensitive. Start it with (?i) to ignore case.</p>
+  {/if}
+  {#if cond.fieldType === 'body'}
+    <p class="crow-note">Reads the first 4 KB of the body only. For longer bodies use a JSON, form or parameter field.</p>
+  {/if}
+
+  {#if cond.operator === 'wildcard'}
+    <p class="crow-note">* stands for any run of characters without a /, so /admin/* does not cover /admin/x/y and *.php covers no path. For paths, use starts with, ends with or matches (regex).</p>
+  {/if}
+
+  {#if cond.fieldType === 'header' && (cond.negate || action === 'allow' || action === undefined)}
+    <p class="crow-note">Trailer lines of a chunked body are not read here. Allow rules, tuning rules and conditions with NOT read the header lines only.</p>
+  {/if}
 
   {#if eachValueApplies(cond, action)}
     <label class="crow-each">
@@ -208,6 +226,8 @@
   .crow:focus-within { border-color: var(--border-strong); }
 
   .crow-cell { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+
+  .crow-note { grid-column: 1 / -1; margin: 0; font-size: var(--fs-xs); color: var(--text-muted); }
 
   .crow-each {
     grid-column: 1 / -1;

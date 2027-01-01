@@ -185,7 +185,7 @@
   onconfirm={() => void save()}
   onclose={() => (confirm = null)}
 >
-  <p class="asg-confirm">In Monitor mode every request reaches {appName}. Attacks are logged but not blocked until you switch back to Block.</p>
+  <p class="asg-confirm">In Monitor mode attacks are only logged and reach {appName} until you switch back to Block. They do not count toward automatic blocks of an address either. The body size limit, the WebSocket limits and the browser check (unless the policy only records it) still hold.</p>
 </ConfirmModal>
 
 <ConfirmModal

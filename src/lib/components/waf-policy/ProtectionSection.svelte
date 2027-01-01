@@ -90,6 +90,16 @@
       disabled={readonly}
       bind:checked={d.engines.recordWeakDetections}
     />
+    <Switch
+      id={fieldId('engines.refusePastLimit')}
+      label="Refuse a compressed body past the unpacking limits"
+      hint="Unpacks to more than 8 MB or the body limit of the application, to more than 100 times its packed size (above 256 KB), or is compressed more than 3 times over. Browsers do not compress what they send, so this is rare. Binary files, such as an archive, are not refused for this. Monitor mode refuses nothing. Needs WAF agent 2.4.0."
+      disabled={readonly}
+      bind:checked={d.engines.refusePastLimit}
+    />
+    {#if !d.engines.refusePastLimit}
+      <Alert tone="warning" compact>A compressed body past these limits is not read in full and still reaches the application. Turn this on to refuse it.</Alert>
+    {/if}
   </div>
 
   <button

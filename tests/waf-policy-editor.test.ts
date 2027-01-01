@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { FakeClock } from './support/runes';
 import './support/runes';
 import { fullRules, goDefaultRules } from './support/waf-policy-fixtures';
-import { draftFromRules, rulesFromDraft, toJsonValue, tuningHasEffect, type PolicyDraft, type Json } from '../src/lib/components/waf-policy/model';
+import { draftFromRules, rulesFromDraft, toJsonValue, exemptsByEnding, tuningHasEffect, type PolicyDraft, type Json } from '../src/lib/components/waf-policy/model';
 import { BYTE_UNIT_SIZE, amountFromBytes, bestByteUnit, bytesFromAmount } from '../src/lib/components/waf-policy/byte-size';
 import {
   RESPONSE_PAGES,
@@ -44,7 +44,7 @@ const ENUMS: [RegExp, readonly (string | number)[]][] = [
   [/^bot\.mode$/, ['off', 'log', 'score', 'block']],
   [/^challenge\.type$/, ['js_challenge', 'adaptive', 'click_puzzle', 'turnstile', 'hcaptcha']],
   [/^challenge\.trigger$/, ['always', 'on_bot_detect']],
-  [/^challenge\.powDifficulty$/, [8, 12, 14, 16]],
+  [/^challenge\.pageStatus$/, [200, 403]],
   [/^responses\.formats\./, ['html', 'json', 'xml']],
   [/^contentScan\.mode$/, ['block', 'log', 'disabled']],
   [/^contentScan\.onIncomplete$/, ['log', 'block', 'allow']],
@@ -81,12 +81,15 @@ describe('every field round-trips', () => {
         // A tuning target is only saved together with a tuning effect (backend contract).
         const tuningRule = /^pathRules\.(\d+)\.tuning\.target\./.exec(leaf.path);
         if (tuningRule && !tuningHasEffect(base.pathRules[Number(tuningRule[1])].tuning)) continue;
+        // Shown and saved only beside the setting they belong to.
+        const [, rule, , fieldRule] = /^pathRules\.(\d+)\.(accessBelow|matchScript|fieldRules\.(\d+)\.refuseOnFailure)$/.exec(leaf.path) ?? [];
+        const owner = base.pathRules[Number(rule)];
+        const shown = () => leaf.path.endsWith('matchScript') ? exemptsByEnding(owner) : fieldRule ? owner.fieldRules[Number(fieldRule)].action === 'encrypt_aes' : owner.block || owner.ipRules;
+        if (rule && !shown()) continue;
         const next = mutate(leaf.path, leaf.value);
         if (next === undefined) continue;
         const draft = draftFromRules(rules);
         setPath(draft, leaf.path, next);
-        // The proof-of-work difficulty is only written for the challenge types that use it.
-        if (leaf.path === 'challenge.powDifficulty') draft.challenge.type = 'js_challenge';
         const got = readPath(reload(draft, rules), leaf.path);
         if (!Object.is(got, next)) failures.push(`${leaf.path}: set ${JSON.stringify(next)}, reloaded ${JSON.stringify(got)}`);
         checked.push(leaf.path);
@@ -171,15 +174,16 @@ describe('custom responses', () => {
     expect(pageFormat(draft.responses, 'block')).toBe('json');
     expect(templateKey('block', 'json')).toBe('wafBlockJson');
     expect(templateKey('js', 'json')).toBe('jsChallengeHtml');
-    expect(pageCustomized(draft.responses, 'geo')).toBe(true);
-    expect(pageCustomized(draftFromRules({}).responses, 'geo')).toBe(false);
+    expect(pageCustomized(WafPolicyForm.fromRules(fullRules()), 'geo')).toBe(true);
+    expect(pageCustomized(WafPolicyForm.fromRules({}), 'geo')).toBe(false);
   });
 
   test('only the tokens the agent replaces for a page are filled in the preview', () => {
     expect(fillTokens('{{WAFIO_SCORE}} {{WAFIO_IP}}', 'block')).toBe('185 {{WAFIO_IP}}');
     expect(fillTokens('{{WAFIO_IP}} {{WAFIO_SCORE}}', 'iprep')).toBe('203.0.113.7 {{WAFIO_SCORE}}');
     expect(fillTokens('{{WAFIO_MESSAGE}}', 'geo')).toContain('country not allowed');
-    expect(fillTokens('{{WAFIO_INJECT}}', 'js')).toBe('[challenge widget]');
+    expect(fillTokens('{{WAFIO_INJECT}}', 'js')).toBe('[the check, and its Continue button when needed]');
+    for (const page of RESPONSE_PAGES) expect(fillTokens('{{WAFIO_REQUEST_ID}}', page.id)).toMatch(/^[A-Za-z0-9]{10}$/);
   });
 
   test('JSON and XML previews are escaped code, HTML renders with marked values', () => {
@@ -195,7 +199,7 @@ describe('custom responses', () => {
     for (const page of RESPONSE_PAGES) {
       const formats = page.htmlOnly ? (['html'] as const) : (['html', 'json', 'xml'] as const);
       for (const format of formats) {
-        const tokens = exampleTemplate(page.id as ResponsePage, format).match(/\{\{WAFIO_[A-Z]+\}\}/g) ?? [];
+        const tokens = exampleTemplate(page.id as ResponsePage, format).match(/\{\{WAFIO_[A-Z_]+\}\}/g) ?? [];
         expect(tokens.length).toBeGreaterThan(0);
         for (const token of tokens) expect(page.tokens).toContain(token);
       }

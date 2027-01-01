@@ -4,16 +4,23 @@
  * "changed"), templates show their size. Used by the sticky save bar (count)
  * and the review drawer.
  */
+import { fieldPhrase } from '../../tuning-target';
 import {
+  CHALLENGE_TYPE_LABELS,
   SEMANTIC_ENGINES,
+  shownChallengeType,
   engineActionLabel,
   splitLines,
   tuningSkipsAll,
   pathEnginesOff,
   pathEnginesLogOnly,
+  exemptsByEnding,
   enginesOff,
   enginesLogOnly,
   pathRuleToJson,
+  goodBotProof,
+  goodBotSkips,
+  type GoodBotDraft,
   type PathRuleDraft,
   type PolicyDraft
 } from './model';
@@ -49,7 +56,7 @@ interface FieldDef {
   /** Display for value changes. */
   show?: (value: unknown) => string;
   /** List parsing for 'list' changes. */
-  list?: { commas?: boolean; comments?: boolean; lower?: boolean };
+  list?: { commas?: boolean; comments?: boolean; lower?: boolean; upper?: boolean };
 }
 
 const onOff = (value: unknown) => (value ? 'On' : 'Off');
@@ -58,65 +65,68 @@ const bytes = (value: unknown) => (typeof value === 'number' && value > 0 ? form
 const agentDefault = (value: unknown) => (typeof value === 'number' && value > 0 ? formatBytes(value) : 'agent default');
 const seconds = (value: unknown) => (typeof value === 'number' ? `${value.toLocaleString('en-US')} s` : 'empty');
 
-const BOT_MODES: Record<string, string> = { off: 'Off', log: 'Log only', score: 'Score', block: 'Block' };
-const CHALLENGE_TYPES: Record<string, string> = {
-  js_challenge: 'JS challenge', adaptive: 'Adaptive', click_puzzle: 'Click puzzle', turnstile: 'Cloudflare Turnstile', hcaptcha: 'hCaptcha'
-};
-
+const BOT_MODES: Record<string, string> = { off: 'Off', log: 'Log only', score: 'Score (old)', block: 'Block' };
 const FIELDS: FieldDef[] = [
   { path: 'engines.recordWeakDetections', label: 'Record weak detections', section: 'protection', get: (d) => d.engines.recordWeakDetections, show: onOff },
+  { path: 'engines.refusePastLimit', label: 'Refuse a compressed body past the unpacking limits', section: 'protection', get: (d) => d.engines.refusePastLimit, show: onOff },
   { path: 'engines.inspectionOff', label: 'Inspection off', section: 'protection', get: (d) => d.engines.inspectionOff, show: onOff },
   { path: 'engines.scanAllHeaders', label: 'Scan all request headers', section: 'protection', get: (d) => d.engines.scanAllHeaders, show: onOff },
 
   { path: 'geo.allowIps', label: 'Allowed IPs', section: 'access', get: (d) => d.geo.allowIps, kind: 'list', list: { commas: true } },
   { path: 'geo.blockIps', label: 'Blocked IPs', section: 'access', get: (d) => d.geo.blockIps, kind: 'list', list: { commas: true } },
-  { path: 'geo.allowCountries', label: 'Allowed countries', section: 'access', get: (d) => d.geo.allowCountries, kind: 'list', list: { commas: true } },
-  { path: 'geo.blockCountries', label: 'Blocked countries', section: 'access', get: (d) => d.geo.blockCountries, kind: 'list', list: { commas: true } },
+  { path: 'geo.allowCountries', label: 'Allowed countries', section: 'access', get: (d) => d.geo.allowCountries, kind: 'list', list: { commas: true, upper: true } },
+  { path: 'geo.blockCountries', label: 'Blocked countries', section: 'access', get: (d) => d.geo.blockCountries, kind: 'list', list: { commas: true, upper: true } },
+  { path: 'geo.blockUnknownCountry', label: 'Refuse an unknown country', section: 'access', get: (d) => d.geo.blockUnknownCountry, show: onOff },
 
   { path: 'ssrf.list', label: 'SSRF destination blocklist', section: 'ssrf', get: (d) => d.ssrf.list, kind: 'list', list: { comments: true } },
   { path: 'ssrf.path', label: 'SSRF blocklist file on the agent', section: 'ssrf', get: (d) => d.ssrf.path, show: plain },
 
   { path: 'blockPolicy.enabled', label: 'Repeat-offender blocking', section: 'rate-limits', get: (d) => d.blockPolicy.enabled, show: onOff },
   { path: 'blockPolicy.afterN', label: 'Block after (blocked requests)', section: 'rate-limits', get: (d) => d.blockPolicy.afterN, show: plain },
+  { path: 'blockPolicy.countWindowSec', label: 'Start the count again after', section: 'rate-limits', get: (d) => d.blockPolicy.countWindowSec, show: (v) => (v === 0 ? 'Never' : seconds(v)) },
   { path: 'blockPolicy.durationSec', label: 'Block duration', section: 'rate-limits', get: (d) => d.blockPolicy.durationSec, show: seconds },
   { path: 'blockPolicy.keyFields', label: 'Repeat-offender client key', section: 'rate-limits', get: (d) => d.blockPolicy.keyFields, kind: 'list', list: { commas: true } },
   { path: 'blockPolicy.target', label: 'Where the block applies', section: 'rate-limits', get: (d) => d.blockPolicy.target, show: (v) => (v === 'kernel' ? 'WAFio and the server firewall' : v === 'waf' ? 'WAFio only' : plain(v)) },
+  { path: 'blockPolicy.ipv6Network', label: 'Repeat offenders: IPv6 by network', section: 'rate-limits', get: (d) => d.blockPolicy.ipv6Network, show: onOff },
   { path: 'flood.enabled', label: 'HTTP flood limit', section: 'rate-limits', get: (d) => d.flood.enabled, show: onOff },
   { path: 'flood.maxRequests', label: 'Flood: maximum requests', section: 'rate-limits', get: (d) => d.flood.maxRequests, show: plain },
   { path: 'flood.windowSec', label: 'Flood: period', section: 'rate-limits', get: (d) => d.flood.windowSec, show: seconds },
   { path: 'flood.keyFields', label: 'Flood client key', section: 'rate-limits', get: (d) => d.flood.keyFields, kind: 'list', list: { commas: true } },
+  { path: 'flood.maxPerAddress', label: 'Flood: requests per address', section: 'rate-limits', get: (d) => d.flood.maxPerAddress || null, show: (v) => (typeof v === 'number' ? v.toLocaleString('en-US') : 'none') },
+  { path: 'flood.ipv6Network', label: 'Flood: IPv6 by network', section: 'rate-limits', get: (d) => d.flood.ipv6Network, show: onOff },
   { path: 'flood.allowIps', label: 'Flood exempt clients', section: 'rate-limits', get: (d) => d.flood.allowIps, kind: 'list', list: { commas: true } },
 
   { path: 'bot.mode', label: 'Bot protection', section: 'bots', get: (d) => d.bot.mode, show: (v) => BOT_MODES[String(v)] ?? plain(v) },
-  { path: 'bot.baseScore', label: 'Bot score', section: 'bots', get: (d) => d.bot.baseScore, show: plain },
-  { path: 'bot.scoreThreshold', label: 'Bot score threshold', section: 'bots', get: (d) => d.bot.scoreThreshold, show: plain },
+  { path: 'bot.baseScore', label: 'Old bot score', section: 'bots', get: (d) => d.bot.baseScore, show: plain },
+  { path: 'bot.scoreThreshold', label: 'Old bot score threshold', section: 'bots', get: (d) => d.bot.scoreThreshold, show: plain },
   { path: 'bot.emptyUA', label: 'Treat an empty User-Agent as a bot', section: 'bots', get: (d) => d.bot.emptyUA, show: onOff },
   { path: 'bot.headerChecks', label: 'Header checks', section: 'bots', get: (d) => d.bot.headerChecks, show: onOff },
   { path: 'bot.clientHints', label: 'Client Hints consistency', section: 'bots', get: (d) => d.bot.clientHints, show: onOff },
   { path: 'bot.browserImpersonation', label: 'Browser impersonation check', section: 'bots', get: (d) => d.bot.browserImpersonation, show: onOff },
   { path: 'bot.blockAICrawlers', label: 'Block AI crawlers', section: 'bots', get: (d) => d.bot.blockAICrawlers, show: onOff },
   { path: 'bot.uaBlocklist', label: 'User-Agent blocklist', section: 'bots', get: (d) => d.bot.uaBlocklist, kind: 'list' },
-  { path: 'bot.uaAllowlist', label: 'User-Agent allowlist', section: 'bots', get: (d) => d.bot.uaAllowlist, kind: 'list' },
+  { path: 'bot.uaAllowlist', label: 'User-Agent allowlist', section: 'good-bots', get: (d) => d.bot.uaAllowlist, kind: 'list' },
   { path: 'bot.ja4Blocklist', label: 'JA4 blocklist', section: 'bots', get: (d) => d.bot.ja4Blocklist, kind: 'list', list: { lower: true } },
-  { path: 'bot.ja4Allowlist', label: 'JA4 allowlist', section: 'bots', get: (d) => d.bot.ja4Allowlist, kind: 'list', list: { lower: true } },
+  { path: 'bot.ja4Allowlist', label: 'JA4 allowlist', section: 'good-bots', get: (d) => d.bot.ja4Allowlist, kind: 'list', list: { lower: true } },
   { path: 'bot.ja3Blocklist', label: 'JA3 blocklist', section: 'bots', get: (d) => d.bot.ja3Blocklist, kind: 'list', list: { lower: true } },
-  { path: 'bot.ja3Allowlist', label: 'JA3 allowlist', section: 'bots', get: (d) => d.bot.ja3Allowlist, kind: 'list', list: { lower: true } },
+  { path: 'bot.ja3Allowlist', label: 'JA3 allowlist', section: 'good-bots', get: (d) => d.bot.ja3Allowlist, kind: 'list', list: { lower: true } },
 
   { path: 'challenge.enabled', label: 'Bot challenge', section: 'challenge', get: (d) => d.challenge.enabled, show: onOff },
-  { path: 'challenge.type', label: 'Challenge type', section: 'challenge', get: (d) => d.challenge.type, show: (v) => CHALLENGE_TYPES[String(v)] ?? plain(v) },
+  { path: 'challenge.type', label: 'Challenge type', section: 'challenge', get: (d) => d.challenge.type, show: (v) => CHALLENGE_TYPE_LABELS[shownChallengeType(String(v))] },
   { path: 'challenge.siteKey', label: 'Challenge site key', section: 'challenge', get: (d) => d.challenge.siteKey, show: plain },
-  { path: 'challenge.secretKey', label: 'Challenge secret', section: 'challenge', get: (d) => d.challenge.secretKey, kind: 'secret' },
+  { path: 'challenge.secretKey', label: 'Challenge secret or signing key', section: 'challenge', get: (d) => d.challenge.secretKey, kind: 'secret' },
   { path: 'challenge.cookieTTL', label: 'Challenge cookie lifetime', section: 'challenge', get: (d) => d.challenge.cookieTTL, show: seconds },
-  { path: 'challenge.trigger', label: 'Challenge trigger', section: 'challenge', get: (d) => d.challenge.trigger, show: (v) => (v === 'always' ? 'Every new visitor' : 'Only on bot detection') },
+  { path: 'challenge.trigger', label: 'When the check is shown', section: 'challenge', get: (d) => d.challenge.trigger, show: (v) => (v === 'always' ? 'Every new visitor' : 'Only on bot detection') },
   { path: 'challenge.simulation', label: 'Challenge simulation mode', section: 'challenge', get: (d) => d.challenge.simulation, show: onOff },
-  { path: 'challenge.powDifficulty', label: 'Proof-of-work difficulty', section: 'challenge', get: (d) => d.challenge.powDifficulty, show: (v) => `${v} bits` },
+  { path: 'challenge.pageStatus', label: 'Status of the check page', section: 'challenge', get: (d) => d.challenge.pageStatus, show: plain },
   { path: 'challenge.ipRepEnabled', label: 'IP reputation', section: 'ip-reputation', get: (d) => d.challenge.ipRepEnabled, show: onOff },
   { path: 'challenge.ipRepLevel1Block', label: 'IP reputation level 1', section: 'ip-reputation', get: (d) => d.challenge.ipRepLevel1Block, show: (v) => (v ? 'Block' : 'Challenge') },
   { path: 'challenge.ipRepLevel2Block', label: 'IP reputation level 2', section: 'ip-reputation', get: (d) => d.challenge.ipRepLevel2Block, show: (v) => (v ? 'Block' : 'Challenge') },
   { path: 'challenge.allowLocalIPs', label: 'Skip local and private IPs', section: 'challenge', get: (d) => d.challenge.allowLocalIPs, show: onOff },
-  { path: 'challenge.goodBotAllowlist', label: 'Good bot allowlist', section: 'challenge', get: (d) => d.challenge.goodBotAllowlist, kind: 'list' },
+  { path: 'challenge.followMode', label: 'Only record the check in Monitor mode', section: 'challenge', get: (d) => d.challenge.followMode, show: onOff },
+  { path: 'challenge.goodBotAllowlist', label: 'Challenge allowlist', section: 'good-bots', get: (d) => d.challenge.goodBotAllowlist, kind: 'list' },
 
-  { path: 'bodyLimit', label: 'Request body limit', section: 'uploads', get: (d) => d.bodyLimit, show: bytes },
+  { path: 'bodyLimit', label: 'Request body limit', section: 'uploads', get: (d) => d.bodyLimit, show: (v) => (v ? bytes(v) : "the application's limit") },
   { path: 'contentScan.enabled', label: 'Malicious upload scanning', section: 'uploads', get: (d) => d.contentScan.enabled, show: onOff },
   { path: 'contentScan.mode', label: 'When malware is detected', section: 'uploads', get: (d) => d.contentScan.mode, show: (v) => ({ block: 'Block upload', log: 'Log only', disabled: 'Scan disabled' })[String(v)] ?? plain(v) },
   { path: 'contentScan.onIncomplete', label: 'When scanning is incomplete', section: 'uploads', get: (d) => d.contentScan.onIncomplete, show: (v) => ({ log: 'Forward and log', block: 'Reject upload', allow: 'Forward with scan details' })[String(v)] ?? plain(v) },
@@ -132,6 +142,7 @@ const FIELDS: FieldDef[] = [
   { path: 'websocket.maxTextBytes', label: 'Maximum text message', section: 'websocket', get: (d) => d.websocket.maxTextBytes, show: agentDefault },
   { path: 'websocket.maxBinaryBytes', label: 'Maximum binary message', section: 'websocket', get: (d) => d.websocket.maxBinaryBytes, show: agentDefault },
   { path: 'websocket.maxMessagesPerMin', label: 'Messages per minute', section: 'websocket', get: (d) => d.websocket.maxMessagesPerMin, show: (v) => (v ? String(v) : 'agent default') },
+  { path: 'websocket.maxConnections', label: 'Open WebSocket connections', section: 'websocket', get: (d) => d.websocket.maxConnections, show: (v) => (v ? String(v) : 'no limit') },
   { path: 'websocket.scanServerFrames', label: 'Scan server frames', section: 'websocket', get: (d) => d.websocket.scanServerFrames, show: onOff },
   { path: 'websocket.scanBinaryHashes', label: 'Scan binary hashes', section: 'websocket', get: (d) => d.websocket.scanBinaryHashes, show: onOff },
 
@@ -141,7 +152,7 @@ const FIELDS: FieldDef[] = [
 ];
 
 const RESPONSE_FIELDS: [keyof PolicyDraft['responses'], string][] = [
-  ['jsChallengeHtml', 'JS challenge page'],
+  ['jsChallengeHtml', 'Browser check page'],
   ['clickPuzzleHtml', 'Click puzzle page'],
   ['ipRepHtml', 'IP reputation block page (HTML)'],
   ['ipRepJson', 'IP reputation block response (JSON)'],
@@ -194,6 +205,7 @@ export function describePathRule(rule: PathRuleDraft): string {
   if (!rule.active) parts.push('inactive');
   if (rule.inspectionOff || tuningSkipsAll(rule.tuning)) parts.push('inspection off');
   else if (pathEnginesOff(rule).length) parts.push(`${pathEnginesOff(rule).length} ${pathEnginesOff(rule).length === 1 ? 'engine' : 'engines'} off`);
+  if (rule.tuning.target === 'fields') parts.push(`engines skip ${(rule.tuning.fields ?? []).map(fieldPhrase).join(', ')}`);
   if (pathEnginesLogOnly(rule).length) parts.push(`${pathEnginesLogOnly(rule).length} ${pathEnginesLogOnly(rule).length === 1 ? 'engine' : 'engines'} log only`);
   if (rule.block) parts.push(`hard block ${rule.block.status ?? 403}`);
   if (rule.ipRules) parts.push(`IP ${rule.ipRules.mode}`);
@@ -202,6 +214,36 @@ export function describePathRule(rule: PathRuleDraft): string {
   if (rule.fieldRules.length) parts.push(`${rule.fieldRules.length} field rule${rule.fieldRules.length === 1 ? '' : 's'}`);
   if (rule.responseDecryptAes || rule.responseFieldRules.length) parts.push('response decryption');
   return parts.join(', ');
+}
+
+/** Good bots, matched by id. The hash of a secret is never shown. */
+function goodBotChanges(before: GoodBotDraft[], after: GoodBotDraft[]): PolicyChange[] {
+  const changes: PolicyChange[] = [];
+  const describe = (bot: GoodBotDraft) => `${goodBotProof(bot)}; skips ${goodBotSkips(bot).join(', ') || 'nothing'}`;
+  const label = (bot: GoodBotDraft, index: number) => `Good bot ${bot.name.trim() || `#${index + 1}`}`;
+  const change = (path: string, name: string, note: string) => changes.push({ section: 'good-bots', path, label: name, kind: 'text', note });
+  const matched = new Set<number>();
+  after.forEach((bot, index) => {
+    const at = before.findIndex((old, i) => !matched.has(i) && old.id === bot.id);
+    if (at === -1) return change(`bot.goodBots.${index}`, label(bot, index), `added (${describe(bot)})`);
+    matched.add(at);
+    const old = before[at];
+    const aspects = (
+      [
+        ['name', (b) => b.name],
+        ['ready list entry', (b) => b.known],
+        ['User-Agent text', (b) => b.userAgent],
+        ['address ranges', (b) => splitLines(b.cidrs)],
+        ['secret header', (b) => [b.headerName, b.headerSha256]],
+        ['what it skips', (b) => [[...b.skip].sort(), b.skipPageLimits]]
+      ] as [string, (b: GoodBotDraft) => unknown][]
+    ).filter(([, get]) => !same(get(old), get(bot))).map(([aspect]) => aspect);
+    if (aspects.length) change(`bot.goodBots.${index}`, label(bot, index), `changed: ${aspects.join(', ')} (now ${describe(bot)})`);
+  });
+  before.forEach((bot, index) => {
+    if (!matched.has(index)) change(`bot.goodBots.removed.${index}`, label(bot, index), 'removed');
+  });
+  return changes;
 }
 
 /** Which aspects of a rule path differ (keys and secrets are never shown). */
@@ -216,6 +258,8 @@ function pathRuleChanges(before: PathRuleDraft, after: PathRuleDraft): string[] 
     ['engine sensitivity', (r) => r.semanticOverride],
     ['IP access', (r) => r.ipRules],
     ['hard block', (r) => r.block],
+    ['reach of the access rules', (r) => [(r.ipRules || r.block) && r.accessBelow, r.accessOpen]],
+    ['script that runs', (r) => exemptsByEnding(r) && r.matchScript],
     ['rate limit', (r) => r.rateLimit],
     ['body limit', (r) => r.bodySizeLimit],
     ['login protection', (r) => r.loginProtection],
@@ -244,7 +288,12 @@ export function diffPolicy(before: PolicyDraft, after: PolicyDraft, options: Dif
     const a = field.get(before);
     const b = field.get(after);
     if (field.kind === 'list') {
-      const diff = listDiff(splitLines(String(a ?? ''), field.list), splitLines(String(b ?? ''), field.list));
+      // Country codes are saved in upper case.
+      const entries = (value: unknown) => {
+        const lines = splitLines(String(value ?? ''), field.list);
+        return field.list?.upper ? lines.map((line) => line.toUpperCase()) : lines;
+      };
+      const diff = listDiff(entries(a), entries(b));
       if (diff.added.length || diff.removed.length) changes.push({ section: field.section, path: field.path, label: field.label, kind: 'list', ...diff });
       continue;
     }
@@ -285,6 +334,8 @@ export function diffPolicy(before: PolicyDraft, after: PolicyDraft, options: Dif
     const b = after.responses.formats[key];
     if (a !== b) changes.push({ section: 'responses', path: `responses.formats.${key}`, label, kind: 'value', before: a.toUpperCase(), after: b.toUpperCase() });
   }
+
+  changes.push(...goodBotChanges(before.bot.goodBots, after.bot.goodBots));
 
   // Rule paths: matched by their saved JSON object (unchanged rules keep it), then by path.
   const beforeRules = before.pathRules;

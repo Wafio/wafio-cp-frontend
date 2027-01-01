@@ -8,9 +8,11 @@
   30 s while the browser tab is visible, paused while a dialog or flow is
   open. Members select hosts for bulk actions: edit labels, add or remove a
   firewall rule, copy runtime policies or detection rules (no bulk rotate,
-  revoke or delete). Registering a host shows its one-time host key inside
-  the "Connect this host" guide. Rotating the key, revoking and deleting stay
-  on the host's detail page, each a typed confirmation.
+  revoke or delete). Host agents that no host owns are listed under a notice,
+  also when the project has no host, and are deleted there. Registering a host
+  shows its one-time host key inside the "Connect this host" guide. Rotating
+  the key, revoking and deleting a host stay on its detail page, each a typed
+  confirmation.
 -->
 <script lang="ts">
   import { page } from '$app/state';
@@ -37,8 +39,9 @@
   import ApplyToHostsFlow from '#lib/components/hosts/ApplyToHostsFlow.svelte';
   import CopyRuntimeFlow from '#lib/components/hosts/CopyRuntimeFlow.svelte';
   import HostConnectGuide from '#lib/components/hosts/HostConnectGuide.svelte';
-  import { loadFleet } from '#lib/components/hosts/fleet-loader.js';
-  import { createHost, type FleetHost, type Host } from '#lib/api.js';
+  import UnlinkedHostAgents from '#lib/components/hosts/UnlinkedHostAgents.svelte';
+  import { loadFleet, loadUnlinkedHostAgents } from '#lib/components/hosts/fleet-loader.js';
+  import { createHost, type FleetAgent, type FleetHost, type Host } from '#lib/api.js';
   import { getProjectContext } from '#lib/project-context.svelte.js';
   import { createPoller } from '#lib/polling.svelte.js';
   import { firewallStateTone, runtimeStateTone, severityTone, statusTone } from '#lib/tone.js';
@@ -69,6 +72,9 @@
   let error = $state<string | null>(null);
   let controlPlaneVersion = $state('');
   let unlinked = $state(0);
+  let unlinkedAgents = $state.raw<FleetAgent[] | null>(null);
+  let unlinkedError = $state<string | null>(null);
+  let removingAgent = $state<FleetAgent | null>(null);
   let selected = $state<string[]>([]);
   let loadedFor = '';
 
@@ -83,10 +89,16 @@
     }
     hosts = res.hosts;
     controlPlaneVersion = res.controlPlaneVersion;
-    unlinked = res.unlinkedHostAgents;
     error = null;
     loadedFor = id;
     selected = pruneSelection(selected, res.hosts);
+    const count = res.unlinkedHostAgents;
+    const list = count ? await loadUnlinkedHostAgents(id, count, () => id !== projectId || Boolean(signal?.aborted)) : null;
+    if (id !== projectId || signal?.aborted) return;
+    // Count and list change together, so the two never disagree on screen.
+    unlinked = count;
+    unlinkedAgents = list && (list.agents ?? unlinkedAgents);
+    unlinkedError = list?.error ?? null;
   }
 
   // Dialogs and flows (pause the refresh while one is open)
@@ -95,7 +107,7 @@
   let labelsOpen = $state(false);
   let applyMode = $state<'add' | 'remove' | null>(null);
   let copyKind = $state<'policies' | 'rules' | null>(null);
-  const flowOpen = $derived(createOpen || connect !== null || labelsOpen || applyMode !== null || copyKind !== null);
+  const flowOpen = $derived(createOpen || connect !== null || labelsOpen || applyMode !== null || copyKind !== null || removingAgent !== null);
 
   $effect(() => {
     const id = projectId;
@@ -105,6 +117,10 @@
       loaded = false;
       error = null;
       selected = [];
+      unlinked = 0;
+      unlinkedAgents = null;
+      unlinkedError = null;
+      removingAgent = null;
     }
     if (!flowOpen) createPoller((signal) => loadAll(signal), 30_000);
   });
@@ -223,126 +239,132 @@
 
   {#if !loaded}
     <Spinner label="Loading hosts…" layout="block" />
-  {:else if error && !hosts.length}
-    <InlineError message={error} onretry={() => void loadAll()} />
-  {:else if !hosts.length}
-    <EmptyState title="No hosts yet" message="Register a host to get its host key, then install the host agent (firewall and runtime security) or the WAF agent on that machine." level={2}>
-      {#snippet action()}
-        <Button variant="primary" disabled={!canConfigure} onclick={openCreate}>Register your first host</Button>
-      {/snippet}
-    </EmptyState>
   {:else}
-    <KpiStrip items={kpis} label="Host fleet" />
+    {#if hosts.length}<KpiStrip items={kpis} label="Host fleet" />{/if}
 
+    <!-- One instance whatever the list below shows, so a failed reload keeps it and its dialog. -->
     {#if unlinked > 0}
-      <Alert
-        tone="warning"
-        compact
-        title={`${unlinked} host ${unlinked === 1 ? 'agent is' : 'agents are'} not linked to a host`}
-        message="They run without a host key (WAFIO_HOST_KEY), so they appear on no host here and their firewall and runtime state is missing from this table. Restart each with the key of its host."
+      <UnlinkedHostAgents
+        {projectId}
+        count={unlinked}
+        agents={unlinkedAgents}
+        error={unlinkedError}
+        {canConfigure}
+        bind:removing={removingAgent}
+        onretry={() => void loadAll()}
       />
     {/if}
 
-    <section class="inventory" aria-labelledby="hosts-inventory-title">
-      <h2 id="hosts-inventory-title" class="sr-only">Host fleet</h2>
-      <FleetFilters {filters} {facets} shown={visible.length} total={hosts.length} onchange={setFilters} />
-      {#if error}<InlineError message={`Refresh failed: ${error}`} onretry={() => void loadAll()} />{/if}
+    {#if error && !hosts.length}
+      <InlineError message={error} onretry={() => void loadAll()} />
+    {:else if !hosts.length}
+      <EmptyState title="No hosts yet" message="Register a host to get its host key, then install the host agent (firewall and runtime security) or the WAF agent on that machine." level={2}>
+        {#snippet action()}
+          <Button variant="primary" disabled={!canConfigure} onclick={openCreate}>Register your first host</Button>
+        {/snippet}
+      </EmptyState>
+    {:else}
+      <section class="inventory" aria-labelledby="hosts-inventory-title">
+        <h2 id="hosts-inventory-title" class="sr-only">Host fleet</h2>
+        <FleetFilters {filters} {facets} shown={visible.length} total={hosts.length} onchange={setFilters} />
+        {#if error}<InlineError message={`Refresh failed: ${error}`} onretry={() => void loadAll()} />{/if}
 
-      {#if canConfigure && selected.length}
-        <BulkActionBar
-          count={selected.length}
-          onlabels={() => (labelsOpen = true)}
-          onaddrule={() => (applyMode = 'add')}
-          onremoverule={() => (applyMode = 'remove')}
-          oncopypolicies={() => (copyKind = 'policies')}
-          oncopyrules={() => (copyKind = 'rules')}
-          onclear={() => (selected = [])}
-        />
-      {/if}
+        {#if canConfigure && selected.length}
+          <BulkActionBar
+            count={selected.length}
+            onlabels={() => (labelsOpen = true)}
+            onaddrule={() => (applyMode = 'add')}
+            onremoverule={() => (applyMode = 'remove')}
+            oncopypolicies={() => (copyKind = 'policies')}
+            oncopyrules={() => (copyKind = 'rules')}
+            onclear={() => (selected = [])}
+          />
+        {/if}
 
-      <DataTable
-        rows={visible}
-        {columns}
-        rowKey={(row) => row.id}
-        caption="Hosts in this project"
-        itemLabel="hosts"
-        pageSize={25}
-        emptyTitle="No host matches the filters"
-        emptyMessage="Clear the filters to see every host."
-        actionsLabel="Open"
-        selectedKeys={selected}
-        onselectionchange={canConfigure ? (keys) => (selected = keys.map(String)) : undefined}
-        selectionLabel={(row) => `Select ${row.name}`}
-      >
-        {#snippet cell(row, column)}
-          {@const p = row.protection}
-          {#if column.key === 'name'}
-            <a class="host-link" href={hostHref(row.id)}>{row.name}</a>
-            <span class="sub">key <code class="mono">{row.host_key_prefix}…</code>{row.host_os_version || row.host_os ? ` · ${row.host_os_version || row.host_os}` : ''}</span>
-          {:else if column.key === 'status'}
-            <Badge tone={statusTone(row.status)}>{STATUS_TEXT[row.status] ?? row.status}</Badge>
-            {#if p.attention.length}
-              <span class="attn" title={p.attention.map(attentionText).join('\n')}>
-                <Icon data={exclamationTriangle} scale={0.7} />
-                <span>{p.attention.length === 1 ? attentionText(p.attention[0]) : `${p.attention.length} issues`}</span>
-                <span class="sr-only">: {p.attention.map(attentionText).join(', ')}</span>
-              </span>
-            {/if}
-          {:else if column.key === 'firewall'}
-            <Badge tone={firewallStateTone(p.firewall.state)}>{FIREWALL_STATE_TEXT[p.firewall.state]}</Badge>
-            {#if p.firewall.degraded}
-              <span class="attn" title={p.firewall.degraded_reasons.map(degradedReasonText).join('\n')}>
-                <Icon data={exclamationTriangle} scale={0.7} />
-                <span>Degraded</span>
-                <span class="sr-only">: {p.firewall.degraded_reasons.map(degradedReasonText).join(', ')}</span>
-              </span>
-            {/if}
-          {:else if column.key === 'runtime'}
-            <Badge tone={runtimeStateTone(p.runtime.state)}>{RUNTIME_STATE_TEXT[p.runtime.state]}</Badge>
-            {#if p.runtime.state !== 'no_agent'}<span class="sub">{p.runtime.enforcing_policies} enforcing · {p.runtime.enabled_policies} enabled</span>{/if}
-            {#if p.runtime.missing_probes}<span class="sub">{p.runtime.missing_probes} probes missing</span>{/if}
-          {:else if column.key === 'incidents'}
-            {#if p.incidents.open_critical || p.incidents.open_high}
-              <a class="inc" href={triageHref(row.id)} aria-label={`${p.incidents.open_critical} critical and ${p.incidents.open_high} high open incidents on ${row.name}`}>
-                {#if p.incidents.open_critical}<Badge tone={severityTone('critical')}>{p.incidents.open_critical} critical</Badge>{/if}
-                {#if p.incidents.open_high}<Badge tone={severityTone('high')}>{p.incidents.open_high} high</Badge>{/if}
-              </a>
-            {:else}<span class="muted">None open</span>{/if}
-            {#if p.incidents.acknowledged}<span class="sub">{p.incidents.acknowledged} acknowledged</span>{/if}
-          {:else if column.key === 'agents'}
-            <span class="agents">
-              {#if p.agents.host}
-                <span>Host {p.agents.host.version ?? 'n/a'}{#if !p.agents.host.online}<span class="muted"> (offline)</span>{/if}</span>
-                {#if p.agents.host.outdated}<Badge tone={statusTone('pending')} title={controlPlaneVersion ? `Control plane ${controlPlaneVersion}` : undefined}>Outdated</Badge>{/if}
-              {:else}<span class="muted">No host agent</span>{/if}
-            </span>
-            {#if p.agents.waf.count}
+        <DataTable
+          rows={visible}
+          {columns}
+          rowKey={(row) => row.id}
+          caption="Hosts in this project"
+          itemLabel="hosts"
+          pageSize={25}
+          emptyTitle="No host matches the filters"
+          emptyMessage="Clear the filters to see every host."
+          actionsLabel="Open"
+          selectedKeys={selected}
+          onselectionchange={canConfigure ? (keys) => (selected = keys.map(String)) : undefined}
+          selectionLabel={(row) => `Select ${row.name}`}
+        >
+          {#snippet cell(row, column)}
+            {@const p = row.protection}
+            {#if column.key === 'name'}
+              <a class="host-link" href={hostHref(row.id)}>{row.name}</a>
+              <span class="sub">key <code class="mono">{row.host_key_prefix}…</code>{row.host_os_version || row.host_os ? ` · ${row.host_os_version || row.host_os}` : ''}</span>
+            {:else if column.key === 'status'}
+              <Badge tone={statusTone(row.status)}>{STATUS_TEXT[row.status] ?? row.status}</Badge>
+              {#if p.attention.length}
+                <span class="attn" title={p.attention.map(attentionText).join('\n')}>
+                  <Icon data={exclamationTriangle} scale={0.7} />
+                  <span>{p.attention.length === 1 ? attentionText(p.attention[0]) : `${p.attention.length} issues`}</span>
+                  <span class="sr-only">: {p.attention.map(attentionText).join(', ')}</span>
+                </span>
+              {/if}
+            {:else if column.key === 'firewall'}
+              <Badge tone={firewallStateTone(p.firewall.state)}>{FIREWALL_STATE_TEXT[p.firewall.state]}</Badge>
+              {#if p.firewall.degraded}
+                <span class="attn" title={p.firewall.degraded_reasons.map(degradedReasonText).join('\n')}>
+                  <Icon data={exclamationTriangle} scale={0.7} />
+                  <span>Degraded</span>
+                  <span class="sr-only">: {p.firewall.degraded_reasons.map(degradedReasonText).join(', ')}</span>
+                </span>
+              {/if}
+            {:else if column.key === 'runtime'}
+              <Badge tone={runtimeStateTone(p.runtime.state)}>{RUNTIME_STATE_TEXT[p.runtime.state]}</Badge>
+              {#if p.runtime.state !== 'no_agent'}<span class="sub">{p.runtime.enforcing_policies} enforcing · {p.runtime.enabled_policies} enabled</span>{/if}
+              {#if p.runtime.missing_probes}<span class="sub">{p.runtime.missing_probes} probes missing</span>{/if}
+            {:else if column.key === 'incidents'}
+              {#if p.incidents.open_critical || p.incidents.open_high}
+                <a class="inc" href={triageHref(row.id)} aria-label={`${p.incidents.open_critical} critical and ${p.incidents.open_high} high open incidents on ${row.name}`}>
+                  {#if p.incidents.open_critical}<Badge tone={severityTone('critical')}>{p.incidents.open_critical} critical</Badge>{/if}
+                  {#if p.incidents.open_high}<Badge tone={severityTone('high')}>{p.incidents.open_high} high</Badge>{/if}
+                </a>
+              {:else}<span class="muted">None open</span>{/if}
+              {#if p.incidents.acknowledged}<span class="sub">{p.incidents.acknowledged} acknowledged</span>{/if}
+            {:else if column.key === 'agents'}
               <span class="agents">
-                <span>WAF {p.agents.waf.online}/{p.agents.waf.count} online</span>
-                {#if p.agents.waf.outdated}<Badge tone={statusTone('pending')} title={p.agents.waf.oldest_version ? `Oldest ${p.agents.waf.oldest_version}` : undefined}>Outdated</Badge>{/if}
+                {#if p.agents.host}
+                  <span>Host {p.agents.host.version ?? 'n/a'}{#if !p.agents.host.online}<span class="muted"> (offline)</span>{/if}</span>
+                  {#if p.agents.host.outdated}<Badge tone={statusTone('pending')} title={controlPlaneVersion ? `Control plane ${controlPlaneVersion}` : undefined}>Outdated</Badge>{/if}
+                {:else}<span class="muted">No host agent</span>{/if}
               </span>
-              <span class="waf-links">
-                {#each p.agents.waf.agents as agent (agent.id)}<a href={wafHref(agent.id)}>{agent.name}</a>{/each}
-              </span>
+              {#if p.agents.waf.count}
+                <span class="agents">
+                  <span>WAF {p.agents.waf.online}/{p.agents.waf.count} online</span>
+                  {#if p.agents.waf.outdated}<Badge tone={statusTone('pending')} title={p.agents.waf.oldest_version ? `Oldest ${p.agents.waf.oldest_version}` : undefined}>Outdated</Badge>{/if}
+                </span>
+                <span class="waf-links">
+                  {#each p.agents.waf.agents as agent (agent.id)}<a href={wafHref(agent.id)}>{agent.name}</a>{/each}
+                </span>
+              {/if}
+            {:else if column.key === 'labels'}
+              {#if Object.keys(row.labels ?? {}).length}
+                <span class="labels">{#each Object.entries(row.labels ?? {}) as [k, v] (k)}<span class="label">{k}={v}</span>{/each}</span>
+              {:else}<span class="muted">n/a</span>{/if}
+            {:else if column.key === 'last_seen'}
+              {#if row.last_seen}
+                <time datetime={toISO(row.last_seen)} title={formatDateTime(row.last_seen, { seconds: true })}>{formatRelative(row.last_seen)}</time>
+              {:else}<span class="muted">Never</span>{/if}
             {/if}
-          {:else if column.key === 'labels'}
-            {#if Object.keys(row.labels ?? {}).length}
-              <span class="labels">{#each Object.entries(row.labels ?? {}) as [k, v] (k)}<span class="label">{k}={v}</span>{/each}</span>
-            {:else}<span class="muted">n/a</span>{/if}
-          {:else if column.key === 'last_seen'}
-            {#if row.last_seen}
-              <time datetime={toISO(row.last_seen)} title={formatDateTime(row.last_seen, { seconds: true })}>{formatRelative(row.last_seen)}</time>
-            {:else}<span class="muted">Never</span>{/if}
-          {/if}
-        {/snippet}
-        {#snippet actions(row)}
-          <a class="open-link" href={hostHref(row.id)} aria-label={`Open ${row.name}`}>Open</a>
-        {/snippet}
-      </DataTable>
-      <p class="inventory-note">
-        {canConfigure ? 'Select hosts for bulk changes. ' : ''}Rotate a host key, revoke or delete a host from its detail page.
-      </p>
-    </section>
+          {/snippet}
+          {#snippet actions(row)}
+            <a class="open-link" href={hostHref(row.id)} aria-label={`Open ${row.name}`}>Open</a>
+          {/snippet}
+        </DataTable>
+        <p class="inventory-note">
+          {canConfigure ? 'Select hosts for bulk changes. ' : ''}Rotate a host key, revoke or delete a host from its detail page.
+        </p>
+      </section>
+    {/if}
   {/if}
 </div>
 
@@ -417,7 +439,7 @@
   .input {
     box-sizing: border-box;
     width: 100%;
-    min-height: 36px;
+    min-height: max(36px, var(--tap-min));
     padding: var(--sp-2) var(--sp-3);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius);

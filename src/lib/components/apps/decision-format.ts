@@ -187,6 +187,8 @@ export function actionLabel(action: string): string {
       return 'Log';
     case 'monitor':
       return 'Monitor';
+    case 'challenge':
+      return 'Challenge';
     case 'upstream_error':
       return 'Upstream error';
     default:
@@ -197,7 +199,7 @@ export function actionLabel(action: string): string {
 /**
  * The categories the WAF agent can put on a decision, so the feed filter works on quiet windows too. Source:
  * crates/application/src/analyze.rs (category_for_semantic_reason and the stage blocks), gui_rules.rs,
- * login_protection.rs, crates/proxy/src/pipeline.rs and websocket.rs. A decision can also carry
+ * login_protection.rs, crates/proxy/src/pipeline.rs, pipeline/gate.rs and websocket.rs. A decision can also carry
  * `tuning_rule:<id>`; categoryOptions adds such values from the data.
  */
 export const CATEGORY_OPTIONS: readonly string[] = [
@@ -206,7 +208,7 @@ export const CATEGORY_OPTIONS: readonly string[] = [
   'Deserialization', 'NoSQLi', 'OpenRedirect', 'HeaderInjection', 'PromptInjection', 'Anomaly', 'GraphQL', 'JWT', 'Semantic',
   // Other stages.
   'ProtocolAttack', 'BodyLimit', 'L7Flood', 'Policy', 'Geo', 'Bot', 'BotChallenge', 'IPReputation', 'Malware',
-  'ContentScanIncomplete', 'CustomRule', 'LoginProtection', 'WebSocket',
+  'ContentScanIncomplete', 'CustomRule', 'LoginProtection', 'WebSocket', 'CrawlerAddress',
 ];
 
 export const METHOD_OPTIONS: readonly string[] = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS', 'WEBSOCKET'];
@@ -217,4 +219,105 @@ export function categoryOptions(...seen: (readonly (string | null | undefined)[]
   for (const c of CATEGORY_OPTIONS) byKey.set(c.toLowerCase(), c);
   for (const list of seen) for (const c of list ?? []) if (c) byKey.set(String(c).toLowerCase(), String(c));
   return [...byKey.values()].sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * What each sign of the bot score says (agent protocol, `bot_signs`). The `check.*` names come from the browser
+ * check: one that is not here shares `CHECK_SIGN_TEXT`. Any other name that is not here is shown as it is.
+ */
+const BOT_SIGN_LABELS: Record<string, string> = {
+  'id.own_list': 'On your blocklist, or an AI crawler you block',
+  'id.attack_tool': 'Names itself as an attack tool',
+  'id.false_bot': 'Says it is a Google crawler, but comes from an address that is not Google\'s',
+  'id.headless': 'Says it is a browser without a window, run by a program',
+  'hdr.no_metadata': 'Says it is a browser, but sends none of the headers a current browser sends',
+  'hdr.hints': 'Says it is Chrome, but its other headers do not match',
+  'tls.tool': 'Says it is a browser, but connects like a program',
+  logins: 'Many failed logins with different names',
+  scan: 'Asked for many pages and files that do not exist',
+  scrape: 'Loaded pages like a program that copies a site',
+  volume: 'Loaded very many pages',
+  'ok.challenge': 'Passed the browser check earlier',
+  'check.driven': 'Browser check: the browser says a program drives it',
+  'check.refused': 'Browser check: it refused the visitor, or would have where it only records',
+  'check.not_shown': 'Was due the browser check, but the request could not show it, so it passed',
+};
+
+export const LABELED_BOT_SIGNS: readonly string[] = Object.keys(BOT_SIGN_LABELS);
+
+const CHECK_SIGN_TEXT = 'Browser check: noted a possible sign of a program (not every such sign refuses a visitor)';
+
+const sharesCheckText = (name: string) => name.startsWith('check.') && !Object.hasOwn(BOT_SIGN_LABELS, name);
+
+export interface BotSign {
+  name: string;
+  /** null or 0 for a sign that added nothing to the score. */
+  points: number | null;
+  /** The program of a tls.tool sign. */
+  tool: string;
+}
+
+/** `name`, `name:points` or `tls.tool:points:tool:ja4`, comma separated. */
+export function parseBotSigns(signs: string | null | undefined): BotSign[] {
+  return (signs ?? '')
+    .split(',')
+    .filter(Boolean)
+    .map((item) => {
+      const [name, points, tool] = item.split(':');
+      return { name, points: points ? Number(points) : null, tool: name === 'tls.tool' ? (tool ?? '') : '' };
+    });
+}
+
+export function botSignText(name: string, tool = '', userAgent = ''): string {
+  if (name === 'tls.tool' && tool) {
+    const browser = userAgent.includes('Firefox/') ? 'Firefox' : userAgent.includes('Chrome/') ? 'Chrome' : 'a browser';
+    return `Says it is ${browser}, but connects like ${tool}`;
+  }
+  if (sharesCheckText(name)) return CHECK_SIGN_TEXT;
+  return Object.hasOwn(BOT_SIGN_LABELS, name) ? BOT_SIGN_LABELS[name] : name;
+}
+
+/** What follows a sign's words: its points, or that a sign of the score does not count yet. */
+export function botSignPoints({ name, points }: BotSign): string {
+  if (points) return `: ${points}`;
+  const scored = Object.hasOwn(BOT_SIGN_LABELS, name) && name !== 'ok.challenge' && !name.startsWith('check.');
+  return scored ? ' (recorded, does not count yet)' : '';
+}
+
+/** The signs of one request in words. Those that share the check's sentence are one line, with their number. */
+export function botSignLines(signs: readonly BotSign[], userAgent = ''): string[] {
+  const shared = signs.filter((sign) => sharesCheckText(sign.name));
+  return signs
+    .filter((sign) => !sharesCheckText(sign.name) || sign === shared[0])
+    .map((sign) =>
+      sign === shared[0] && shared.length > 1
+        ? CHECK_SIGN_TEXT.replace('a possible sign', `${shared.length} possible signs`)
+        : `${botSignText(sign.name, sign.tool, userAgent)}${botSignPoints(sign)}`,
+    );
+}
+
+/**
+ * The split of a number of the bot card by sign, with one row for the signs that share the check's sentence. A
+ * request can have several of them, so the counts of that row are the largest ones: at least that many requests.
+ */
+export function botSignRows<T extends { sign: string; total: number; signed_in: number }>(signs: readonly T[]): (T & { atLeast: boolean })[] {
+  const shared = signs.filter((s) => sharesCheckText(s.sign));
+  return signs
+    .filter((s) => !sharesCheckText(s.sign) || s === shared[0])
+    .map((s) =>
+      s === shared[0] && shared.length > 1
+        ? { ...s, total: Math.max(...shared.map((x) => x.total)), signed_in: Math.max(...shared.map((x) => x.signed_in)), atLeast: true }
+        : { ...s, atLeast: false },
+    );
+}
+
+/** The two header signs add 50 once, so the listed points need not add up to the score. */
+export function headerSignsNote(signs: readonly BotSign[]): string {
+  return signs.filter((sign) => sign.name.startsWith('hdr.') && sign.points).length > 1 ? 'The two header signs count 50 together.' : '';
+}
+
+/** "This was a real visitor" is for a request the score or the browser check counted against. */
+export function canLetIn(d: { id: number; remote_addr?: string; bot_score?: number; bot_signs?: string }): boolean {
+  if (!d.id || !d.remote_addr) return false;
+  return (d.bot_score ?? 0) >= 50 || parseBotSigns(d.bot_signs).some((sign) => sign.name.startsWith('check.') && sign.name !== 'check.not_shown');
 }

@@ -76,5 +76,7 @@ export function allowListAfter(kept: readonly string[], added: readonly string[]
 /** Reason text of a live firewall event; geo drops in allow mode are labelled as such. */
 export function eventReasonLabel(event: Pick<EBPFEvent, 'reason' | 'geo_mode' | 'rule_id'>): string {
   if (event.reason === 'geoblock' && (event.geo_mode === 'allow' || event.rule_id === 2)) return 'Geo (allow mode)';
+  // Only the anomaly checks send this reason.
+  if (event.reason === 'conntrack') return 'Protocol anomaly';
   return event.reason || 'n/a';
 }

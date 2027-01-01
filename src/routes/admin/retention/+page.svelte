@@ -18,6 +18,7 @@
     alertFromDatabase,
     budgetInput,
     buildRetentionUpdate,
+    shortenedTables,
     compressionRatio,
     formatSize,
     growthSourceNote,
@@ -40,6 +41,7 @@
   import Card from '#lib/components/ui/Card.svelte';
   import DateTime from '#lib/components/ui/DateTime.svelte';
   import Field from '#lib/components/ui/Field.svelte';
+  import ConfirmModal from '#lib/components/ui/ConfirmModal.svelte';
   import InlineError from '#lib/components/ui/InlineError.svelte';
   import Table from '#lib/components/ui/Table.svelte';
   import { toast } from '#lib/stores/toast.js';
@@ -102,8 +104,14 @@
     apply(res.data);
   }
 
-  async function saveRetention(event: SubmitEvent) {
+  let shortened = $state<string[]>([]);
+
+  function submitRetention(event: SubmitEvent) {
     event.preventDefault();
+    void saveRetention(false);
+  }
+
+  async function saveRetention(confirmed: boolean) {
     if (!status || saving) return;
     saveError = '';
     saveMessage = '';
@@ -114,9 +122,12 @@
     }
     const update = buildRetentionUpdate(form, baseline, tables);
     if (Object.keys(update.tables).length === 0) return;
+    if (!confirmed) shortened = shortenedTables(update, tables);
+    if (!confirmed && shortened.length) return;
     saving = true;
     const res = await updateRetention(update);
     saving = false;
+    shortened = [];
     if (res.error || !res.data) {
       const table = retentionErrorTable(res.error?.field);
       if (table && (res.error?.code === 'VALIDATION_FAILED' || res.error?.code === 'RETENTION_BELOW_COMPRESSION')) {
@@ -255,7 +266,7 @@
         <Field
           label="Size budget (GB)"
           optional
-          hint={`Empty: no budget. ${noBreak(`${BUDGET_MIN_GB}–${formatNumber(BUDGET_MAX_GB)} GB`)}. Administrators are warned at ${warnPct} and at ${critPct} (critical) of the budget, and when the disk holding the database passes those levels.`}
+          hint={`Empty: no budget. ${noBreak(`${BUDGET_MIN_GB}–${formatNumber(BUDGET_MAX_GB)} GB`)}. Administrators are warned at ${warnPct} and at ${critPct} (critical) of the budget, and when the disk holding the database passes those levels. The budget deletes nothing; only the retention does.`}
           error={budgetError}
         >
           {#snippet children(control)}
@@ -290,7 +301,7 @@
         Data older than the retention is deleted automatically. Changes apply immediately. Each table accepts the days shown under its input;
         leave a field empty (or use “Reset to default”) to use the default.
       </p>
-      <form bind:this={retentionFormEl} onsubmit={saveRetention} novalidate class="retention-form">
+      <form bind:this={retentionFormEl} onsubmit={submitRetention} novalidate class="retention-form">
         <Table
           label="Retention per table"
           columns={['Table', 'Retention', 'Mode / status', { label: 'Size', align: 'right' }, 'Compression', 'Oldest data', { label: 'Ingest / day', align: 'right' }]}
@@ -382,6 +393,19 @@
     </Card>
   {/if}
 </div>
+
+<ConfirmModal
+  open={shortened.length > 0}
+  title="Delete older data?"
+  confirmLabel="Delete and save"
+  tone="danger"
+  loading={saving}
+  onconfirm={() => saveRetention(true)}
+  onclose={() => (shortened = [])}
+>
+  <p>Data older than the new number of days is deleted at once and cannot be brought back:</p>
+  <ul>{#each shortened as line (line)}<li>{line}</li>{/each}</ul>
+</ConfirmModal>
 
 <style>
   .admin-page {

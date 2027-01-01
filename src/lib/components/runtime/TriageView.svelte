@@ -1,7 +1,7 @@
 <!--
   TriageView: the incident queue first:
   incidents grouped by host × tactic × process with counts, bulk
-  Acknowledge/Resolve with a note, "suppress from incident" that opens the
+  Acknowledge/Resolve with a note, "mark as known program" that opens the
   detection-rule editor prefilled with an exception, then the activity of
   the page time range.
 -->
@@ -15,12 +15,14 @@
     listHosts,
     listIncidents,
     resolveIncident,
+    type DetectionRule,
     type EnforcementLogEntry,
     type HostIncident,
     type IncidentStats,
     type TraceStats,
   } from '#lib/api.js';
-  import { formatDuration, formatNumber, formatRelative } from '#lib/format.js';
+  import { formatDuration, formatNumber, formatRelative, middleCut } from '#lib/format.js';
+  import { base } from '#lib/paths.js';
   import { createLifecycle, type HostScope } from '#lib/host-scope.svelte.js';
   import { severityTone } from '#lib/tone.js';
   import { toast } from '#lib/stores/toast.js';
@@ -35,16 +37,26 @@
   import { timeRangeLabel, timeRangeMinutes, type TimeRangeKey } from '#lib/components/ui/time-range.js';
   import type { DataTableColumn, KpiItem } from '#lib/components/ui/types.js';
   import type { SortState } from '#lib/components/ui/table-sort.js';
+  import AcceptBehaviour from './AcceptBehaviour.svelte';
   import ActivitySummary from './ActivitySummary.svelte';
+  import CutText from './CutText.svelte';
+  import ProgramPath from './ProgramPath.svelte';
+  import { fromCorrelationChain, LOST_EVENTS_TECHNIQUE, mitreLabel } from './mitre';
+  import { acceptableActs, actLabel, namedActs, NAME_MAX, returnFocus, type Act } from './behaviour';
   import type { FacetFilters, TraceFacet } from './explore';
   import type { IncidentScope, IncidentStatusFilter } from './url';
   import {
+    CHAIN_NOTE,
     NOTE_MAX_LENGTH,
     UNMAPPED_TACTIC,
     actionableIncidentIds,
+    groupBehaviour,
     groupIncidents,
     incidentAccepts,
+    knownProgramBlocker,
+    programPaths,
     runBulk,
+    savedExceptionText,
     summarizeSelection,
     suppressionPrefill,
     type HostRef,
@@ -71,6 +83,9 @@
     onexplore,
     onsuppress,
     oncounts = undefined,
+    autoClose = undefined,
+    knownHref,
+    servicesHref,
   }: {
     projectId: string;
     scope: HostScope;
@@ -90,8 +105,14 @@
     onclearTechnique?: () => void;
     onexplore: (next: { source?: 'events' | 'enforcement'; minSeverity?: string; traceFilters?: FacetFilters<TraceFacet> }) => void;
     /** Opens the detection-rule editor; `onsaved` runs after the rule is saved. */
-    onsuppress: (prefill: SuppressionPrefill, onsaved: () => void) => void;
+    onsuppress: (prefill: SuppressionPrefill, onsaved: (rule: DetectionRule) => void) => void;
     oncounts?: (counts: { open: number }) => void;
+    /** The project closes old incidents by itself; undefined when the control plane has no such setting. */
+    autoClose?: boolean;
+    /** The list of known programs of a host. */
+    knownHref: (hostId: string) => string;
+    /** The list of what the services of a host do. */
+    servicesHref: (hostId: string) => string;
   } = $props();
 
   const PAGE = 100;
@@ -120,6 +141,11 @@
   let enforcementLoading = $state(false);
   let enforcementError = $state<string | null>(null);
   let suppressedGroup = $state<IncidentGroup | null>(null);
+  let savedRule = $state.raw<DetectionRule | null>(null);
+  let accepting = $state.raw<{ acts: Act[]; hostId: string; host: string } | null>(null);
+  // Where the accept began, for the focus once its notice is closed.
+  let acceptFrom: { button: HTMLButtonElement; row: HTMLElement | null } | null = null;
+  let accepted = $state.raw<{ hostId: string; text: string } | null>(null);
 
   let bulk = $state<{ action: IncidentAction; keys: string[] } | null>(null);
   let note = $state('');
@@ -251,7 +277,7 @@
   });
 
   // Refresh the queue once a minute while the tab is visible.
-  life.poll(() => (bulkRunning || bulk ? undefined : loadIncidents()), 60_000, { immediate: false });
+  life.poll(() => (bulkRunning || bulk || accepting ? undefined : loadIncidents()), 60_000, { immediate: false });
 
   // The Overview's "Review N incidents" link narrows the queue to one technique.
   const visibleIncidents = $derived(technique ? incidents.filter((i) => (i.technique_id || '') === technique) : incidents);
@@ -379,11 +405,15 @@
     await loadIncidents();
   }
 
+  // A disabled button takes no focus, so the opened row says why it is off besides the title.
+  const markBlocker = (group: IncidentGroup) => (group.host.id.startsWith('agent:') ? 'The host of this agent is unknown' : knownProgramBlocker(group));
+
   function suppress(group: IncidentGroup) {
     if (!canConfigure || group.host.id.startsWith('agent:')) return;
-    onsuppress(suppressionPrefill(group), async () => {
+    onsuppress(suppressionPrefill(group), async (rule) => {
       if (stale()) return;
       suppressedGroup = group;
+      savedRule = rule;
       // The confirmation sits above the table: bring it into view.
       await tick();
       const saved = document.getElementById('triage-exception-saved');
@@ -392,9 +422,44 @@
     });
   }
 
+  const behaved = (group: IncidentGroup) => group.incidents.some((i) => i.behaviour);
+
+  function openAccept(acts: Act[], group: IncidentGroup, event: MouseEvent) {
+    if (!canConfigure || !acts.length) return;
+    const button = event.currentTarget as HTMLButtonElement;
+    acceptFrom = { button, row: button.closest('tr') };
+    accepting = { acts, hostId: group.host.id, host: group.host.label };
+  }
+
+  // The control plane drops a service, with its entries, once it has not seen it for this long.
+  const FORGOTTEN_MS = 90 * 86_400_000;
+  /** An overflow incident without entries: its list was full, unless it is old enough for the service to be gone. */
+  const listFull = (i: HostIncident) => i.behaviour === 'overflow' && Date.now() - Date.parse(i.last_seen_at) < FORGOTTEN_MS;
+
+  /** The words that name one incident on the buttons of its row. */
+  function incidentName(incident: HostIncident): string {
+    const acts = namedActs([incident]);
+    if (!acts.length) return [incident.comm || 'unknown process', incident.technique_id].filter(Boolean).join(' ');
+    return `${incident.comm} ${actLabel(acts[0].question, acts[0].target)}${acts.length > 1 ? ` and ${acts.length - 1} more` : ''}`;
+  }
+
+  async function onAccepted({ hostId, host }: { hostId: string; host: string }, count: number, resolved: number, allHosts: boolean) {
+    if (stale()) return;
+    const things = count === 1 ? '1 thing' : `${formatNumber(count)} things`;
+    const closed = resolved === 0 ? 'Incidents that name anything else stay open.' : resolved === 1 ? '1 incident resolved.' : `${formatNumber(resolved)} incidents resolved.`;
+    accepted = { hostId, text: `${things} accepted for ${allHosts ? 'every host of this project' : host}. ${closed}` };
+    await loadIncidents();
+    // The row that opened the dialog may be gone: focus goes to what happened.
+    await tick();
+    const notice = document.getElementById('triage-accepted');
+    notice?.scrollIntoView({ block: 'nearest' });
+    notice?.focus({ preventScroll: true });
+  }
+
   function exploreGroup(group: IncidentGroup) {
     // Incidents are raised for high and critical events only (host_ingest.go).
-    onexplore({ minSeverity: 'high', traceFilters: { process: group.comm, tactic: group.tactic === UNMAPPED_TACTIC ? 'Unmapped' : group.tactic } });
+    // A service is not a process name, so its events are not narrowed by one.
+    onexplore({ minSeverity: 'high', traceFilters: { process: behaved(group) ? undefined : group.comm, tactic: group.tactic === UNMAPPED_TACTIC ? 'Unmapped' : group.tactic } });
   }
 
   function groupName(group: IncidentGroup): string {
@@ -406,7 +471,7 @@
     { key: 'severity', label: 'Severity', nowrap: true, sortable: true, firstSortDir: 'desc', sortValue: (g) => g.severityRank },
     // In the all-hosts scope the host is shown under the process (keeps the table within 1440px).
     { key: 'process', label: scopeMode === 'all' ? 'Process · host' : 'Process', rowHeader: true, sortable: true, sortValue: (g) => (scopeMode === 'all' ? `${g.host.label}\u0000${g.comm}` : g.comm) },
-    { key: 'tactic', label: 'Tactic', sortable: true, sortValue: (g) => g.tactic },
+    { key: 'tactic', label: 'Behaviour', sortable: true, sortValue: (g) => g.tactic },
     { key: 'incidents', label: 'Incidents', sortable: true, firstSortDir: 'desc', sortValue: (g) => g.incidents.length },
     { key: 'events', label: 'Events', align: 'right', sortable: true, firstSortDir: 'desc', sortValue: (g) => g.eventCount },
     { key: 'last', label: 'Last seen', sortable: true, firstSortDir: 'desc', sortValue: (g) => Date.parse(g.lastSeen) || 0 },
@@ -425,8 +490,13 @@
   <section class="queue" aria-labelledby="queue-title">
     <div class="queue-head">
       <div>
-        <h2 id="queue-title" class="section-title">Incident queue</h2>
-        <p class="caption">High and critical observations grouped by host, ATT&amp;CK tactic and process. Current state; not limited by the time range. Not confirmed compromise.</p>
+        <h2 id="queue-title" class="section-title" tabindex="-1">Incident queue</h2>
+        <p class="caption">High and critical observations grouped by host, ATT&amp;CK tactic and process; not limited by the time range. An incident is behaviour to check, not proof of an attack: review it, mark a program you expect as known, {incidents.some((i) => i.behaviour) ? 'accept what a service normally does, ' : ''}or resolve it.</p>
+        {#if autoClose}
+          <p class="caption">An open incident closes by itself after 14 days without a new event; an acknowledged one stays open.</p>
+        {:else if autoClose === false}
+          <p class="caption">Open incidents do not close by themselves (<a href={`${base}/projects/${projectId}/settings/general`}>change this in Project settings</a>).</p>
+        {/if}
       </div>
       <div class="filters">
         <fieldset class="segmented">
@@ -444,16 +514,35 @@
 
     <KpiStrip items={kpis} label="Incident summary" loading={loading && incidents.length === 0} />
 
-    {#if suppressedGroup}
+    {#if suppressedGroup && savedRule}
       <div class="saved" id="triage-exception-saved" tabindex="-1">
-        <Alert tone="success" title="Exception saved" ondismiss={() => (suppressedGroup = null)}>
-          New events of {suppressedGroup.comm} · {suppressedGroup.tactic} are suppressed at ingest. The existing incidents stay until you resolve them.
+        <Alert tone="success" title="Known program saved" ondismiss={() => (suppressedGroup = null)}>
+          {savedExceptionText(savedRule, suppressedGroup.comm)} This does not change the incidents that exist.
           {#snippet actions()}
+            <Button variant="secondary" size="sm" href={knownHref(suppressedGroup.host.id)}>Show known programs</Button>
             {#if suppressedOpen > 0}
               <Button variant="secondary" size="sm" disabled={!canConfigure} onclick={() => suppressedCurrent && openBulk('resolve', [suppressedCurrent.key])}>
                 {suppressedOpen === 1 ? 'Resolve its incident…' : `Resolve its ${formatNumber(suppressedOpen)} incidents…`}
               </Button>
             {/if}
+          {/snippet}
+        </Alert>
+      </div>
+    {/if}
+
+    {#if accepted}
+      <div class="saved" id="triage-accepted" tabindex="-1">
+        <Alert
+          tone="success"
+          title="Accepted as normal"
+          message={accepted.text}
+          ondismiss={() => {
+            accepted = null;
+            returnFocus(acceptFrom, 'queue-title');
+          }}
+        >
+          {#snippet actions()}
+            {#if accepted && !accepted.hostId.startsWith('agent:')}<Button variant="secondary" size="sm" href={servicesHref(accepted.hostId)}>Show services</Button>{/if}
           {/snippet}
         </Alert>
       </div>
@@ -487,6 +576,8 @@
     </div>
 
     <DataTable
+      stack
+      density="compact"
       rows={groups}
       {columns}
       rowKey={(g) => g.key}
@@ -506,15 +597,28 @@
     >
       {#snippet cell(group, column)}
         {#if column.key === 'select'}
-          <input type="checkbox" checked={selected.includes(group.key)} aria-label={`Select ${groupName(group)}`} onchange={(e) => toggleGroup(group.key, e.currentTarget.checked)} />
+          <label class="ui-dt-pick"><input type="checkbox" checked={selected.includes(group.key)} aria-label={`Select ${groupName(group)}`} onchange={(e) => toggleGroup(group.key, e.currentTarget.checked)} /></label>
         {:else if column.key === 'severity'}
           <Badge tone={severityTone(group.severity)}>{group.severity || 'unknown'}</Badge>
         {:else if column.key === 'process'}
-          <code>{group.comm}</code>
+          <code class="name literal">{group.comm}</code>
+          {@const programs = group.incidents.filter((i) => !i.behaviour)}
+          {@const paths = programPaths(programs)}
+          {#each paths.slice(0, 3) as seen (`${seen.onHost} ${seen.path}`)}<ProgramPath path={seen.path} onHost={seen.onHost} />{/each}
+          {#if paths.length > 3}<span class="muted block">and {formatNumber(paths.length - 3)} more paths</span>{/if}
+          {#if programs.some((i) => !i.exe_path && i.technique_id !== LOST_EVENTS_TECHNIQUE)}<ProgramPath path="" />{/if}
+          {@const acts = namedActs(group.incidents)}
+          {#each acts.slice(0, 3) as act (act.id)}
+            <span class="muted block act">
+              <CutText text={actLabel(act.question, act.target)} short={actLabel(act.question, middleCut(act.target, NAME_MAX))} />
+              {#if act.accepted}<Badge tone="info">accepted</Badge>{/if}
+            </span>
+          {/each}
+          {#if acts.length > 3}<span class="muted block">and {formatNumber(acts.length - 3)} more</span>{/if}
           {#if scopeMode === 'all'}<span class="muted block">{group.host.label}</span>{/if}
         {:else if column.key === 'tactic'}
-          <span class="nowrap">{group.tactic}</span>
-          {#if group.techniques.length}<span class="muted block">{group.techniques.join(', ')}</span>{/if}
+          <span class="behaviour">{groupBehaviour(group)}</span>
+          <span class="muted block">{mitreLabel(group.techniques.join(', '), group.tactic === UNMAPPED_TACTIC ? '' : group.tactic)}</span>
         {:else if column.key === 'incidents'}
           <span class="num">{formatNumber(group.incidents.length)}</span>
           <span class="muted block">
@@ -530,21 +634,49 @@
       {#snippet actions(group)}
         {@const ackable = actionableIncidentIds([group], 'ack').length}
         {@const resolvable = actionableIncidentIds([group], 'resolve').length}
+        {@const blocker = markBlocker(group)}
+        {@const acts = acceptableActs(group.incidents)}
         <Button variant="ghost" size="sm" disabled={!canConfigure || ackable === 0} title={canConfigure ? `Acknowledge ${ackable} open incidents of ${groupName(group)}` : noPermission} aria-label={`Acknowledge ${groupName(group)}`} onclick={() => openBulk('ack', [group.key])}>Acknowledge</Button>
         <Button variant="ghost" size="sm" disabled={!canConfigure || resolvable === 0} title={canConfigure ? `Resolve ${resolvable} incidents of ${groupName(group)}` : noPermission} aria-label={`Resolve ${groupName(group)}`} onclick={() => openBulk('resolve', [group.key])}>Resolve</Button>
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={!canConfigure || group.host.id.startsWith('agent:')}
-          title={!canConfigure ? noPermission : group.host.id.startsWith('agent:') ? 'The host of this agent is unknown' : 'Create a detection-rule exception for these observations'}
-          aria-label={`Suppress ${groupName(group)} from incidents`}
-          onclick={() => suppress(group)}>Suppress…</Button
-        >
+        <!-- What a service does is accepted for that service, never by marking a program as known everywhere. -->
+        {#if !behaved(group)}
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={!canConfigure || blocker !== ''}
+            title={!canConfigure ? noPermission : blocker || 'Create a detection rule that lowers these observations'}
+            aria-label={`Mark as known program: ${groupName(group)}`}
+            onclick={() => suppress(group)}>Mark as known program…</Button
+          >
+        {:else if acts.length}
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={!canConfigure}
+            title={canConfigure ? 'Stop reporting that this service does this' : noPermission}
+            aria-label={`Accept as normal: ${groupName(group)}`}
+            onclick={(event: MouseEvent) => openAccept(acts, group, event)}>Accept as normal…</Button
+          >
+        {/if}
       {/snippet}
       {#snippet expanded(group)}
+        {@const off = behaved(group) ? '' : !canConfigure ? noPermission : markBlocker(group)}
         <div class="group-detail">
           <div class="group-facts">
             <p class="sample">{group.sample || 'No sample description was stored for these incidents.'}</p>
+            {#if group.incidents.some(fromCorrelationChain)}
+              <p class="sample">A correlation chain opened {group.incidents.every(fromCorrelationChain) ? 'these incidents' : 'some of these incidents'}. {CHAIN_NOTE} Chains are under Policies, Correlations.</p>
+            {/if}
+            {#if off && !off.includes(CHAIN_NOTE)}<p class="sample">“Mark as known program” is not available. {off}.</p>{/if}
+            {#if behaved(group)}
+              <p class="sample">
+                {#if acceptableActs(group.incidents).length}
+                  “Accept as normal” tells WAFio that this service does this, so it is not reported again. Resolve only closes the incident: the next time, it is reported again. If you installed, updated or scheduled something for this service, accept it. If not, find out who did before you resolve it.
+                {/if}
+                What services do, and what you accepted, is under
+                {#if group.host.id.startsWith('agent:')}Policies, Services.{:else}<a href={servicesHref(group.host.id)}>Policies, Services</a>.{/if}
+              </p>
+            {/if}
             <dl>
               <div><dt>Techniques</dt><dd>{group.techniques.join(', ') || 'Unmapped'}</dd></div>
               <div><dt>First seen</dt><dd><DateTime value={group.firstSeen} /></dd></div>
@@ -553,6 +685,7 @@
             </dl>
             <div class="group-links">
               <Button variant="secondary" size="sm" onclick={() => exploreGroup(group)}>Open events in Explore</Button>
+              {#if behaved(group)}<span class="muted">Explore shows all high and critical events of this tactic on the host, not only those of this service.</span>{/if}
             </div>
           </div>
           <table class="incident-table">
@@ -563,25 +696,44 @@
             <tbody>
               {#each group.incidents as incident (incident.id)}
                 <tr id="incident-{incident.id}" class:highlight={incident.id === highlightIncident}>
-                  <td><Badge tone={severityTone(incident.severity_name)}>{incident.severity_name}</Badge></td>
-                  <td>
+                  <td data-label="Severity"><Badge tone={severityTone(incident.severity_name)}>{incident.severity_name}</Badge></td>
+                  <td data-label="Technique and sample">
                     <code title={`Incident ${incident.id} · agent ${incident.agent_id}`}>{incident.technique_id || 'Unmapped'}</code>
-                    {#if incident.sample_description}<span class="muted block sample-line" title={incident.sample_description}>{incident.sample_description}</span>{/if}
+                    {#if incident.sample_description}<span class={['muted', 'block', !incident.behaviour && 'sample-line']} title={incident.sample_description}>{incident.sample_description}</span>{/if}
+                    {#if incident.behaviour_entries?.length}
+                      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+                      <ul class="acts" aria-label="What it did" tabindex="0">
+                        {#each namedActs([incident]) as act (act.id)}
+                          <li><span class="literal">{actLabel(act.question, act.target)}</span>{#if act.accepted}<Badge tone="info">accepted</Badge>{/if}</li>
+                        {/each}
+                      </ul>
+                    {/if}
+                    {#if incident.behaviour === 'overflow' && incident.behaviour_entries?.length}
+                      <span class="muted block">There is no button for the further things: the service has many open incidents. Accept them under Policies, Services, then resolve this incident. What a full list had no room for is not there, and is reported again.</span>
+                    {:else if listFull(incident)}
+                      <span class="muted block">The list of this service is full, so there is nothing to accept here. Resolve this incident once you have looked. The same things are reported again the next time.</span>
+                    {:else if incident.behaviour && !incident.behaviour_entries?.length}
+                      <span class="muted block">Nothing to accept: what this incident named is no longer in the list of the service.</span>
+                    {/if}
+                    {#if !incident.behaviour && incident.technique_id !== LOST_EVENTS_TECHNIQUE}<ProgramPath path={incident.exe_path ?? ''} onHost={incident.exe_on_host} label="Path of one event" />{/if}
                   </td>
-                  <td>
+                  <td data-label="Status">
                     {incident.status}
                     {#if incident.acknowledged_at}<span class="muted"> · acknowledged <DateTime value={incident.acknowledged_at} />{incident.acknowledged_by ? ` by ${incident.acknowledged_by}` : ''}</span>{/if}
-                    {#if incident.resolved_at}<span class="muted"> · resolved <DateTime value={incident.resolved_at} />{incident.resolved_by ? ` by ${incident.resolved_by}` : ''}</span>{/if}
+                    {#if incident.resolved_at}<span class="muted"> · {incident.resolved_by === 'auto' ? 'closed by the system' : 'resolved'} <DateTime value={incident.resolved_at} />{incident.resolved_by && incident.resolved_by !== 'auto' ? ` by ${incident.resolved_by}` : ''}</span>{/if}
                   </td>
-                  <td class="right num">{formatNumber(incident.event_count)}</td>
-                  <td class="nowrap"><DateTime value={incident.first_seen_at} /></td>
-                  <td class="nowrap"><DateTime value={incident.last_seen_at} relative /></td>
+                  <td class="right num" data-label="Events">{formatNumber(incident.event_count)}</td>
+                  <td class="nowrap" data-label="First seen"><DateTime value={incident.first_seen_at} /></td>
+                  <td class="nowrap" data-label="Last seen"><DateTime value={incident.last_seen_at} relative /></td>
                   <td class="row-actions">
+                    {#if acceptableActs([incident]).length}
+                      <Button variant="ghost" size="sm" disabled={!canConfigure} title={canConfigure ? undefined : noPermission} aria-label={`Accept as normal: ${incidentName(incident)}`} onclick={(event: MouseEvent) => openAccept(acceptableActs([incident]), group, event)}>Accept as normal…</Button>
+                    {/if}
                     {#if incidentAccepts(incident, 'ack')}
-                      <Button variant="ghost" size="sm" disabled={!canConfigure || incidentBusy.includes(incident.id)} title={canConfigure ? undefined : noPermission} onclick={() => ackOne(incident)}>Acknowledge</Button>
+                      <Button variant="ghost" size="sm" disabled={!canConfigure || incidentBusy.includes(incident.id)} title={canConfigure ? undefined : noPermission} aria-label={`Acknowledge: ${incidentName(incident)}`} onclick={() => ackOne(incident)}>Acknowledge</Button>
                     {/if}
                     {#if incidentAccepts(incident, 'resolve')}
-                      <Button variant="ghost" size="sm" disabled={!canConfigure || incidentBusy.includes(incident.id)} title={canConfigure ? undefined : noPermission} onclick={() => (resolveOne = incident)}>Resolve…</Button>
+                      <Button variant="ghost" size="sm" disabled={!canConfigure || incidentBusy.includes(incident.id)} title={canConfigure ? undefined : noPermission} aria-label={`Resolve: ${incidentName(incident)}`} onclick={() => (resolveOne = incident)}>Resolve…</Button>
                     {/if}
                   </td>
                 </tr>
@@ -615,7 +767,7 @@
     </p>
     <ul class="bulk-list">
       {#each bulkGroups.slice(0, 5) as group (group.key)}
-        <li><code>{group.comm}</code> · {group.tactic}{scopeMode === 'all' ? ` · ${group.host.label}` : ''} <span class="muted">({formatNumber(actionableIncidentIds([group], bulk?.action ?? 'ack').length)})</span></li>
+        <li><code>{group.comm}</code> · {groupBehaviour(group)}{scopeMode === 'all' ? ` · ${group.host.label}` : ''} <span class="muted">({formatNumber(actionableIncidentIds([group], bulk?.action ?? 'ack').length)})</span></li>
       {/each}
       {#if bulkGroups.length > 5}<li class="muted">and {formatNumber(bulkGroups.length - 5)} more</li>{/if}
     </ul>
@@ -636,7 +788,7 @@
 <ConfirmModal
   open={resolveOne !== null}
   title="Resolve this incident?"
-  message={resolveOne ? `Closes the ${resolveOne.technique_id || 'unmapped'} incident of ${resolveOne.comm || 'an unknown process'}. A new incident opens if the activity is observed again.` : ''}
+  message={resolveOne ? `Closes the incident of ${resolveOne.comm || 'an unknown process'} (${mitreLabel(resolveOne.technique_id, resolveOne.tactic)}). ${resolveOne.behaviour ? 'Nothing is accepted: the next time the service does this, it is reported again.' : 'A new incident opens if the activity is observed again.'}` : ''}
   confirmLabel="Resolve"
   tone="warning"
   loading={resolveOne ? incidentBusy.includes(resolveOne.id) : false}
@@ -644,12 +796,18 @@
   onclose={() => (resolveOne = null)}
 />
 
+{#if accepting}
+  {@const from = accepting}
+  <AcceptBehaviour {projectId} host={from.host} acts={from.acts} onclose={() => (accepting = null)} onaccepted={(count, resolved, allHosts) => void onAccepted(from, count, resolved, allHosts)} />
+{/if}
+
 <style>
   .triage { display: grid; gap: var(--sp-6); min-width: 0; }
   .queue { display: grid; gap: var(--sp-3); min-width: 0; }
   .queue-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--sp-3); }
   .section-title { margin: 0; font-size: var(--fs-md); font-weight: var(--fw-semibold); }
   .caption { margin: var(--sp-1) 0 0; font-size: var(--fs-xs); color: var(--text-muted); max-width: 72ch; }
+  .caption a { text-decoration: underline; }
   .filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-3); }
   .segmented { display: inline-flex; border: 1px solid var(--border-strong); border-radius: var(--radius); padding: calc(var(--sp-1) / 2); margin: 0; gap: calc(var(--sp-1) / 2); }
   .segmented label { position: relative; padding: var(--sp-1) var(--sp-3); border-radius: var(--radius); font-size: var(--fs-sm); color: var(--text-secondary); cursor: pointer; }
@@ -657,6 +815,14 @@
   .segmented input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
   .segmented label:has(input:focus-visible) { outline: var(--ring-width) solid var(--ring-color); outline-offset: 2px; }
   .field { display: grid; gap: var(--sp-1); }
+  /* A phrase in a scrolling table: without a floor it wraps word by word on a narrow screen. */
+  .behaviour { display: inline-block; min-width: 12rem; }
+  .sample a { text-decoration: underline; }
+  /* Service names, paths and addresses are long and have no spaces. */
+  .name, .act { overflow-wrap: anywhere; }
+  .act { max-width: 22rem; }
+  .acts { list-style: none; margin: var(--sp-1) 0 0; padding: 0; display: grid; gap: calc(var(--sp-1) / 2); max-height: 10rem; overflow-y: auto; }
+  .acts li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); overflow-wrap: anywhere; min-width: 0; }
   .field-label { font-size: var(--fs-xs); color: var(--text-muted); }
   .field :global(.status-filter) { min-width: 9rem; }
   .input { padding: var(--sp-1) var(--sp-2); border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-input); color: var(--text-primary); font-size: var(--fs-sm); }
@@ -681,10 +847,16 @@
   .nowrap { white-space: nowrap; }
   .sample-line { max-width: 28rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .row-actions { white-space: nowrap; text-align: right; }
-  /* Next to the sidebar below 1440px the three group actions and the last-seen time take two lines, so the queue needs no sideways scroll. */
-  @media (max-width: 1440px) {
+  /* Next to the sidebar below 1680px the three group actions and the last-seen time take two lines, so the queue needs no sideways scroll. */
+  @media (max-width: 1680px) {
     .queue :global(.ui-dt-actions-inner) { display: grid; grid-template-columns: auto auto; justify-items: end; }
+    .queue :global(.ui-dt-actions-inner > :last-child) { grid-column: 1 / -1; }
     .queue :global(td .dt) { display: inline-block; min-width: 6.5rem; white-space: normal; }
+  }
+  /* Narrower still, one action a line and a narrower phrase, so they still fit at 1280. */
+  @media (max-width: 1440px) {
+    .queue :global(.ui-dt-actions-inner) { grid-template-columns: auto; }
+    .behaviour { min-width: 9rem; }
   }
   tr.highlight td { background: var(--accent-soft); }
   .triage :global(tr.highlight > td), .triage :global(tr.highlight > th) { background: var(--accent-soft); }
@@ -693,5 +865,15 @@
   .bulk-list { margin: 0; padding-left: var(--sp-5); display: grid; gap: calc(var(--sp-1) / 2); }
   .note { display: grid; gap: var(--sp-1); }
   .hint { font-size: var(--fs-xs); color: var(--text-muted); }
-  @media (max-width: 640px) { .incident-table { display: block; overflow-x: auto; } }
+  /* As wp-stack does: on a narrow screen each incident is a block, so its actions need no sideways scroll. */
+  @media (max-width: 640px) {
+    /* In a stacked row the actions start where the rest of the row does. */
+    .queue :global(.ui-dt-actions-inner) { justify-items: start; }
+    .incident-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .incident-table, .incident-table tbody, .incident-table tr, .incident-table td { display: block; }
+    .incident-table td { border-top: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+    .incident-table tr { border-top: 1px solid var(--border); padding: var(--sp-1) 0; }
+    .incident-table td[data-label]::before { content: attr(data-label) ': '; color: var(--text-muted); }
+    .sample-line { white-space: normal; }
+  }
 </style>

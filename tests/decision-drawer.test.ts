@@ -85,6 +85,14 @@ describe('decision drawer', () => {
     expect(html).toContain('Block IP');
   });
 
+  test('a refused body without a named field is explained where the decision can be tuned', async () => {
+    const refused = { action: 'block', score: 180, categories: ['SQLi'], match_detail: 'sql:tautology', match_source: 'body', coverage: '' };
+    const note = 'does not name the field';
+    expect(await render(decision(refused))).toContain(note);
+    expect(await render(decision({ ...refused, tuning_components: ['form:content'] }))).not.toContain(note);
+    expect(await render(decision())).not.toContain(note);
+  });
+
   test('the method column reads the values of an older agent as Semantic', async () => {
     for (const analyze_method of ['rule_based', 'hybrid']) {
       const html = await render(decision({ analyze_method, action: 'block', score: 180, categories: ['SQLi'], match_detail: 'sql:tautology', coverage: '' }));
